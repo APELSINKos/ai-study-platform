@@ -26,6 +26,7 @@ from app.llm.mock_provider import HashingEmbeddingProvider, MockLLMProvider
 from app.llm.probe import UNSENDABLE_KEY_MESSAGE, probe_chat, probe_embedding
 from app.rag.service import CHAT_TOP_K
 from app.schemas.search import SearchMode
+from evaluation.metrics import METRIC_VERSION
 from evaluation.report import (
     evaluate_gates,
     render_markdown,
@@ -35,6 +36,7 @@ from evaluation.report import (
 from evaluation.runner import (
     DEFAULT_MODES,
     EvaluationError,
+    load_dataset,
     resolve_eval_database_url,
     run_evaluation,
 )
@@ -104,6 +106,8 @@ def _validate(options: _Options) -> None:
         raise ValueError(
             "--update-baseline cannot be combined with --live, --no-save or --output-prefix."
         )
+    if options.update_baseline and ("hybrid" not in options.modes or options.top_k != CHAT_TOP_K):
+        raise ValueError(f"--update-baseline requires hybrid mode and --top-k {CHAT_TOP_K}.")
     if options.baseline is not None and not options.check_gates:
         raise ValueError("--baseline requires --check-gates.")
     if options.live and options.check_gates and options.baseline is None:
@@ -111,7 +115,17 @@ def _validate(options: _Options) -> None:
     if options.top_k < 1:
         raise ValueError("--top-k must be at least 1.")
     if not options.no_save:
-        validate_report_prefix(_prefix(options))
+        prefix = _prefix(options)
+        validate_report_prefix(prefix)
+        if options.baseline is not None:
+            baseline_path = options.baseline.resolve()
+            json_dest = (options.output_dir / f"{prefix}.json").resolve()
+            md_dest = (options.output_dir / f"{prefix}.md").resolve()
+            if baseline_path in {json_dest, md_dest}:
+                raise ValueError(
+                    "Report output would overwrite --baseline; "
+                    "pass --no-save or another --output-prefix."
+                )
     if (
         not options.no_save
         and options.output_prefix is not None
@@ -186,6 +200,11 @@ def _load_baseline(options: _Options) -> EvaluationReport | None:
         raise ValueError("Baseline live/offline mode must match the current evaluation run.")
     if baseline.provenance.top_k != options.top_k:
         raise ValueError("Baseline top_k does not match --top-k.")
+    if baseline.provenance.metric_version != METRIC_VERSION:
+        raise ValueError("Baseline metric_version does not match the current scoring version.")
+    _, _, dataset_sha256 = load_dataset()
+    if baseline.provenance.dataset_sha256 != dataset_sha256:
+        raise ValueError("Baseline dataset_sha256 does not match the current dataset.")
     return baseline
 
 

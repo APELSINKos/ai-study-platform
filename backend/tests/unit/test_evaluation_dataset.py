@@ -354,6 +354,7 @@ def test_dataset_requires_questions_with_unique_ids(questions: list[dict[str, ob
         EvalDataset.model_validate({"version": "1", "questions": questions})
 
 
+@pytest.mark.no_cover
 def test_long_invalid_slug_is_rejected_within_the_time_budget() -> None:
     raw = _ANSWERABLE | {"id": "a-" * (_HOSTILE_INPUT_CHARS // 2)}
     start = time.perf_counter()

@@ -280,6 +280,13 @@ def test_live_runs_require_a_baseline_and_skip_absolute_offline_floors(
                 update={"provenance": live.provenance.model_copy(update={"top_k": 3})}
             ),
         )
+    with pytest.raises(ValueError, match="metric_version"):
+        evaluate_gates(
+            live,
+            baseline=live.model_copy(
+                update={"provenance": live.provenance.model_copy(update={"metric_version": "2.0"})}
+            ),
+        )
     checks = evaluate_gates(live, baseline=live)
     assert all(c.name.startswith("baseline.") and c.passed for c in checks)
     clamped = evaluate_gates(

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Final
 
 from app.schemas.search import SearchMode
-from evaluation.metrics import METRIC_VERSION, rank_passages
+from evaluation.metrics import rank_passages
 from evaluation.schema import (
     EvalLanguage,
     EvalProvenance,
@@ -159,6 +159,8 @@ def _check_baseline_compatibility(report: EvaluationReport, baseline: Evaluation
         raise ValueError("Baseline live/offline mode must match the current evaluation run.")
     if baseline.provenance.dataset_sha256 != report.provenance.dataset_sha256:
         raise ValueError("Baseline dataset_sha256 does not match the current dataset.")
+    if baseline.provenance.metric_version != report.provenance.metric_version:
+        raise ValueError("Baseline metric_version does not match the current scoring version.")
     if baseline.provenance.top_k != report.provenance.top_k:
         raise ValueError("Baseline top_k does not match the current evaluation run.")
 
@@ -247,7 +249,7 @@ def _provenance(p: EvalProvenance) -> str:
             ("Embedding model", _label(p.embedding_model)),
             ("Dataset version", _label(p.dataset_version)),
             ("Dataset SHA-256", p.dataset_sha256),
-            ("Metric version", METRIC_VERSION),
+            ("Metric version", _label(p.metric_version)),
             (
                 "Questions / documents / chunks",
                 f"{p.question_count} / {p.document_count} / {p.chunk_count}",
@@ -575,18 +577,21 @@ def render_markdown(report: EvaluationReport) -> str:
     return "\n\n".join(sections) + "\n"
 
 
-def _atomic_write_utf8(destination: Path, text: str) -> None:
-    if destination.is_symlink():
-        raise ValueError("Refusing to write a report through a symbolic link.")
+_REPORT_FILE_MODE: Final = 0o644
+
+
+def _stage_utf8(destination: Path, text: str) -> Path:
     fd, raw_temp = tempfile.mkstemp(dir=destination.parent, prefix=f".{destination.name}.")
     temp_path = Path(raw_temp)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
-        os.replace(temp_path, destination)
+        # Published reports hold no secrets; keep them readable when Docker runs as root.
+        os.chmod(temp_path, _REPORT_FILE_MODE)
     except BaseException:
         temp_path.unlink(missing_ok=True)
         raise
+    return temp_path
 
 
 def write_report(report: EvaluationReport, output_dir: Path, prefix: str) -> tuple[Path, Path]:
@@ -594,6 +599,29 @@ def write_report(report: EvaluationReport, output_dir: Path, prefix: str) -> tup
     json_text, markdown = render_json(report), render_markdown(report)
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path, markdown_path = output_dir / f"{prefix}.json", output_dir / f"{prefix}.md"
-    _atomic_write_utf8(json_path, json_text)
-    _atomic_write_utf8(markdown_path, markdown)
+    if json_path.is_symlink() or markdown_path.is_symlink():
+        raise ValueError("Refusing to write a report through a symbolic link.")
+    json_temp = _stage_utf8(json_path, json_text)
+    try:
+        markdown_temp = _stage_utf8(markdown_path, markdown)
+    except BaseException:
+        json_temp.unlink(missing_ok=True)
+        raise
+    previous_json = json_path.read_bytes() if json_path.exists() else None
+    try:
+        os.replace(json_temp, json_path)
+    except BaseException:
+        json_temp.unlink(missing_ok=True)
+        markdown_temp.unlink(missing_ok=True)
+        raise
+    try:
+        os.replace(markdown_temp, markdown_path)
+    except BaseException:
+        markdown_temp.unlink(missing_ok=True)
+        if previous_json is None:
+            json_path.unlink(missing_ok=True)
+        else:
+            rollback = _stage_utf8(json_path, previous_json.decode("utf-8"))
+            os.replace(rollback, json_path)
+        raise
     return json_path, markdown_path

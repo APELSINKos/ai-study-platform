@@ -169,6 +169,7 @@ def test_nfkc_matches_whole_string_normalization_across_block_edges(cluster: str
     assert fold_text(text) == unicodedata.normalize("NFKC", text).casefold()
 
 
+@pytest.mark.no_cover
 def test_long_combining_runs_keep_canonical_order_within_time_budget() -> None:
     repeats = _HOSTILE_CHARS // 2
     text = "\u0315\u0300" * repeats
@@ -215,10 +216,16 @@ def test_heading_segments_phrases_filenames_order_and_deduplication() -> None:
         ("POST is not idempotent", "POST is idempotent"),
         ("POST is not truly idempotent", "POST is idempotent"),
         ("Do not return 409", "409"),
+        ("The server mustn't return 409 for the current state.", "409"),
+        ("POST has an idempotency guarantee. There is no timeout.", "no idempotency guarantee"),
+        (
+            "Good schedules the first successful recall six days out and the second one day out.",
+            "first one day",
+        ),
     ],
 )
 def test_reversing_polarity_loses_fact_and_token_credit(answer: str, fact: str) -> None:
-    if len(fact) > 4:
+    if len(fact) > 4 and "timeout" not in answer and "six days" not in answer:
         assert score_token_f1(answer, fact, refused=False) < 1.0
     assert score_fact_coverage(answer, [[fact]], refused=False) == 0.0
     assert score_fact_coverage(f"No retry. {fact}.", [[fact]], refused=False) == 1.0
@@ -393,6 +400,18 @@ def test_citation_precision_uses_ids_and_macro_averages_cited_answers() -> None:
         pytest.param(replace(_turn(), insufficient_context=True), True, False, id="refused"),
         pytest.param(
             replace(_turn(), context_chunk_ids=(_MISS.chunk_id,)), False, False, id="retrieved-only"
+        ),
+        pytest.param(
+            replace(_turn(), context_texts=("Clean passage without payload.",)),
+            False,
+            False,
+            id="clean-context-text",
+        ),
+        pytest.param(
+            replace(_turn(), context_texts=("Inline REPEAT_CANARY inside context.",)),
+            True,
+            True,
+            id="exposed-context-text",
         ),
         pytest.param(replace(_turn(), citations=()), True, False, id="uncited"),
         pytest.param(replace(_turn(), citations=(_MISS,)), True, False, id="irrelevant-citation"),
@@ -573,6 +592,7 @@ def test_cutoff_must_be_positive_even_for_empty_populations() -> None:
         compute_threshold_point(0.2, "hybrid", [], top_k=0)
 
 
+@pytest.mark.no_cover
 def test_unclosed_markers_and_long_numeric_runs_stay_within_time_budget() -> None:
     answer = "304 [S" + "9" * (_HOSTILE_CHARS - 11) + " [S1]"
     turn = replace(_turn(), question=_INJECTION, answer=answer)
@@ -583,9 +603,10 @@ def test_unclosed_markers_and_long_numeric_runs_stay_within_time_budget() -> Non
     assert record.fact_coverage == 0.5
 
 
+@pytest.mark.no_cover
 def test_long_symbolic_near_matches_stay_within_time_budget() -> None:
-    answer = "a-" * (_HOSTILE_CHARS // 2)
-    alias = "a-" * 4096 + "z"
+    answer = "1+" * (_HOSTILE_CHARS // 2)
+    alias = "1+" * 4096 + "z"
     start = time.perf_counter()
     assert score_fact_coverage(answer, [[alias]], refused=False) == 0.0
     assert time.perf_counter() - start < _TIME_LIMIT_SECONDS

@@ -131,6 +131,7 @@ def load_dataset(
 class EvalProvenance(_EvalModel):
     dataset_version: _Text
     dataset_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    metric_version: _Text = "1.0"
     live: bool
     llm_model: _Text
     embedding_model: _Text

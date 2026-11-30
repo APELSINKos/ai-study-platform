@@ -3,7 +3,6 @@
 import logging
 import math
 import random
-import sys
 import time
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -42,7 +41,6 @@ from sqlalchemy.sql.compiler import SQLCompiler
 from app.core.config import Settings
 from app.core.timing import MS_PER_SECOND
 from app.documents.cleaning import clean_text
-from app.documents.pipeline import run_pipeline
 from app.documents.storage import FileStorage
 from app.llm.base import ChatHistoryTurn, EmbeddingProvider, LLMProvider
 from app.models.document import Document, DocumentContentType
@@ -62,6 +60,7 @@ from app.rag.vector_store import (
 )
 from app.schemas.search import SearchMode
 from evaluation.metrics import (
+    METRIC_VERSION,
     IngestedChunk,
     RawTurnOutcome,
     aggregate_mode_metrics,
@@ -137,9 +136,11 @@ _MAINTENANCE_KEEPALIVES: Final[dict[str, int]] = {
     "keepalives_count": 5,
 }
 _MANIFOLD_PARENTS: Final = 3
-_MANIFOLD_PERTURBATION: Final = 0.05
+_MANIFOLD_NOISE_NORM: Final = 0.15
+_MANIFOLD_COORD_SIGMA: Final = _MANIFOLD_NOISE_NORM / math.sqrt(EMBEDDING_DIMENSIONS)
 _RUN_PREFIX_SHIFT: Final = 32
 _DOC_ORDER_SHIFT: Final = 16
+_BASE_AMBIGUOUS_OPTIONS: Final = frozenset({"service", "servicefile", "conninfo", "options"})
 _logger = logging.getLogger(__name__)
 
 
@@ -169,9 +170,11 @@ def resolve_eval_database_url(base_url: str, override_url: str | None = None) ->
         )
     except (ArgumentError, ValueError):
         raise ValueError("Invalid evaluation database URL.") from None
-    base_databases = {base.database, *_query_database_names(base)}
+    base_databases = {name for name in (base.database, *_query_database_names(base)) if name}
     if (
-        target.database != EVAL_DATABASE_NAME
+        not base_databases
+        or _BASE_AMBIGUOUS_OPTIONS.intersection(base.query)
+        or target.database != EVAL_DATABASE_NAME
         or target.database in FORBIDDEN_EVAL_DATABASES
         or target.database in base_databases
         or target.drivername != _REQUIRED_DRIVER
@@ -286,14 +289,18 @@ def _run_user(factory: sessionmaker[Session]) -> Iterator[UUID]:
                 is_active=False,
             )
         )
+    body_failed = False
     try:
         yield owner_id
+    except BaseException:
+        body_failed = True
+        raise
     finally:
         try:
             with factory.begin() as session:
                 session.execute(delete(User).where(User.id == owner_id))
         except SQLAlchemyError:
-            if sys.exc_info()[0] is None:
+            if not body_failed:
                 raise
             _logger.warning("evaluation_user_cleanup_failed")
 
@@ -406,6 +413,9 @@ def _ingest(  # noqa: PLR0913 -- the pipeline has separate analysis and embeddin
     llm: LLMProvider,
     embedder: EmbeddingProvider,
 ) -> _Corpus:
+    # Imported here so --help and invalid-settings CLI errors never trigger celery_app import.
+    from app.documents.pipeline import run_pipeline  # noqa: PLC0415
+
     workspace_id = uuid5(owner_id, "corpus")
     with TemporaryDirectory() as directory:
         storage = FileStorage(Path(directory))
@@ -452,7 +462,20 @@ def _score_turn(  # noqa: PLR0913 -- scores the unmodified production turn
     )
     wall_ms = (time.perf_counter() - started) * MS_PER_SECOND
     context = build_context(result.retrieved_chunks)
-    cited_chunks = (corpus.chunks[citation.chunk_id] for citation in result.citations)
+    source_by_chunk = {source.chunk.chunk_id: source for source in context.sources}
+    cited_texts = []
+    for citation in result.citations:
+        source = source_by_chunk.get(citation.chunk_id)
+        if source is not None:
+            heading = source.chunk.heading
+            cited_texts.append(
+                f"{heading}\n{source.prompt_content}" if heading else source.prompt_content
+            )
+        else:
+            chunk = corpus.chunks[citation.chunk_id]
+            cited_texts.append(
+                f"{chunk.heading}\n{chunk.content}" if chunk.heading else chunk.content
+            )
     return evaluate_turn(
         RawTurnOutcome(
             question=case.reference,
@@ -462,11 +485,9 @@ def _score_turn(  # noqa: PLR0913 -- scores the unmodified production turn
             relevant_chunk_ids=case.relevant_ids,
             retrieved=corpus.passages(result.retrieved_chunks),
             context_chunk_ids=tuple(source.chunk.chunk_id for source in context.sources),
+            context_texts=tuple(source.prompt_content for source in context.sources),
             citations=corpus.passages(result.citations),
-            cited_texts=tuple(
-                f"{chunk.heading}\n{chunk.content}" if chunk.heading else chunk.content
-                for chunk in cited_chunks
-            ),
+            cited_texts=tuple(cited_texts),
             answer=result.content,
             insufficient_context=result.insufficient_context,
             skipped_llm=result.skipped_llm,
@@ -602,12 +623,14 @@ class _ArmResults:
     candidates: list[list[VectorCandidate]]
 
 
-def _read_arm(
+def _read_arm(  # noqa: PLR0913 -- explicit probe arm inputs
     factory: sessionmaker[Session],
     workspace_id: UUID,
     queries: Sequence[_SearchQuery],
     embedding_model: str,
     arm: _Arm,
+    *,
+    limit: int,
 ) -> _ArmResults:
     verified = True
     candidates = []
@@ -630,7 +653,7 @@ def _read_arm(
                 workspace_id,
                 query.vector,
                 embedding_model=embedding_model,
-                limit=CANDIDATES_PER_LIST,
+                limit=limit,
             )
             if arm == "hnsw_iterative":
                 # nearest sets relaxed_order in this transaction, including for the EXPLAIN below.
@@ -638,7 +661,7 @@ def _read_arm(
                     workspace_id,
                     query.vector,
                     embedding_model=embedding_model,
-                    limit=CANDIDATES_PER_LIST,
+                    limit=limit,
                 )
             else:
                 found = [
@@ -700,15 +723,18 @@ def _score_arm(
 
 
 def _manifold_vector(rng: random.Random, corpus_vectors: Sequence[Sequence[float]]) -> list[float]:
-    """Mix corpus embeddings with small Gaussian noise so controls stay near the embedding cone."""
+    """Mix corpus embeddings with norm-bounded noise so controls stay near the embedding cone."""
     sample_size = min(_MANIFOLD_PARENTS, len(corpus_vectors))
     parents = rng.sample(corpus_vectors, sample_size)
     weights = [rng.uniform(0.2, 1.0) for _ in range(sample_size)]
-    values = [
+    mixture = [
         math.fsum(weight * parent[dim] for weight, parent in zip(weights, parents, strict=True))
-        + rng.gauss(0.0, _MANIFOLD_PERTURBATION)
         for dim in range(EMBEDDING_DIMENSIONS)
     ]
+    mix_norm = math.hypot(*mixture)
+    if mix_norm > 0.0:
+        mixture = [value / mix_norm for value in mixture]
+    values = [value + rng.gauss(0.0, _MANIFOLD_COORD_SIGMA) for value in mixture]
     norm = math.hypot(*values)
     if norm == 0.0:
         return [1.0 if dim == 0 else 0.0 for dim in range(EMBEDDING_DIMENSIONS)]
@@ -819,13 +845,23 @@ def run_hnsw_duplicate_probe(  # noqa: PLR0913 -- the ladder and control are ind
         (case for case in cases if case.relevant_ids), query_embedder, vector_cache
     )
 
+    probe_limit = max(CANDIDATES_PER_LIST, top_k)
+
     def read(arm: _Arm) -> _ArmResults:
-        return _read_arm(factory, corpus.workspace_id, answerable, query_embedder.model_name, arm)
+        return _read_arm(
+            factory,
+            corpus.workspace_id,
+            answerable,
+            query_embedder.model_name,
+            arm,
+            limit=probe_limit,
+        )
 
     def measure(levels: Sequence[int], rng: random.Random | None) -> list[HnswLevelReport]:
         kind = "duplicate" if rng is None else "distinct"
         decoys: list[UUID] = []
         reports = []
+        body_failed = False
         try:
             for level in levels:
                 if level <= len(decoys):
@@ -850,6 +886,9 @@ def run_hnsw_duplicate_probe(  # noqa: PLR0913 -- the ladder and control are ind
                         ),
                     )
                 )
+        except BaseException:
+            body_failed = True
+            raise
         finally:
             if decoys:
                 try:
@@ -860,7 +899,7 @@ def run_hnsw_duplicate_probe(  # noqa: PLR0913 -- the ladder and control are ind
                             )
                         )
                 except SQLAlchemyError:
-                    if sys.exc_info()[0] is None:
+                    if not body_failed:
                         raise
                     _logger.warning("evaluation_decoy_cleanup_failed")
         return reports
@@ -971,6 +1010,7 @@ def run_evaluation(  # noqa: PLR0913 -- independent providers, diagnostics and t
             provenance=EvalProvenance(
                 dataset_version=dataset.version,
                 dataset_sha256=fingerprint,
+                metric_version=METRIC_VERSION,
                 live=live,
                 llm_model=chat_llm.model_name,
                 embedding_model=query_embedder.model_name,

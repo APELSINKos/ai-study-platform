@@ -9,7 +9,7 @@
       "expected_answer": "Good schedules the first successful recall one day out and the second six days out.",
       "relevant_document": "spaced-repetition.md",
       "relevant_headings": ["Good"],
-      "expected_facts": [["one day", "1 day"], ["six days", "6 days"]]
+      "expected_facts": [["first one day", "first 1 day"], ["second six days", "second 6 days"]]
     },
     {
       "id": "exact-sm2-again",
