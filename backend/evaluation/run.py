@@ -26,7 +26,12 @@ from app.llm.mock_provider import HashingEmbeddingProvider, MockLLMProvider
 from app.llm.probe import UNSENDABLE_KEY_MESSAGE, probe_chat, probe_embedding
 from app.rag.service import CHAT_TOP_K
 from app.schemas.search import SearchMode
-from evaluation.report import evaluate_gates, render_markdown, write_report
+from evaluation.report import (
+    evaluate_gates,
+    render_markdown,
+    validate_report_prefix,
+    write_report,
+)
 from evaluation.runner import (
     DEFAULT_MODES,
     EvaluationError,
@@ -99,14 +104,18 @@ def _validate(options: _Options) -> None:
         raise ValueError(
             "--update-baseline cannot be combined with --live, --no-save or --output-prefix."
         )
+    if options.baseline is not None and not options.check_gates:
+        raise ValueError("--baseline requires --check-gates.")
     if options.live and options.check_gates and options.baseline is None:
         raise ValueError("--live with --check-gates requires a saved --baseline.")
     if options.top_k < 1:
         raise ValueError("--top-k must be at least 1.")
+    if not options.no_save:
+        validate_report_prefix(_prefix(options))
     if (
         not options.no_save
         and options.output_prefix is not None
-        and Path(options.output_prefix) == Path(_BASELINE_PREFIX)
+        and options.output_prefix.casefold() == _BASELINE_PREFIX.casefold()
         and options.output_dir.resolve() == DEFAULT_OUTPUT_DIR.resolve()
     ):
         raise ValueError("Use --update-baseline to replace the saved offline baseline.")
@@ -168,11 +177,16 @@ def _load_baseline(options: _Options) -> EvaluationReport | None:
     if not options.check_gates or options.baseline is None:
         return None
     try:
-        return EvaluationReport.model_validate_json(options.baseline.read_bytes())
+        baseline = EvaluationReport.model_validate_json(options.baseline.read_bytes())
     except (OSError, ValidationError):
         raise ValueError(
             "--baseline must name a readable evaluation report in JSON format."
         ) from None
+    if baseline.provenance.live != options.live:
+        raise ValueError("Baseline live/offline mode must match the current evaluation run.")
+    if baseline.provenance.top_k != options.top_k:
+        raise ValueError("Baseline top_k does not match --top-k.")
+    return baseline
 
 
 def _evaluate(
@@ -237,15 +251,21 @@ def main(
     if report is None:
         return 1
     if options.check_gates:
-        report = report.model_copy(update={"gates": evaluate_gates(report, baseline=baseline)})
-    if not options.no_save:
+        try:
+            gates = evaluate_gates(report, baseline=baseline)
+        except ValueError as error:
+            print(error)
+            return 1
+        report = report.model_copy(update={"gates": gates})
+    failed = any(not gate.passed for gate in report.gates)
+    if not options.no_save and not (options.update_baseline and failed):
         try:
             write_report(report, options.output_dir, _prefix(options))
         except (ValueError, OSError):
             print("Could not write the reports. Check --output-dir and --output-prefix.")
             return 1
     print(render_markdown(report), end="")
-    return int(any(not gate.passed for gate in report.gates))
+    return int(failed)
 
 
 if __name__ == "__main__":

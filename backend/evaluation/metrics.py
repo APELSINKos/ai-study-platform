@@ -2,12 +2,11 @@
 
 import math
 import re
-import struct
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from itertools import groupby, pairwise
+from itertools import groupby
 from typing import Final, Literal, TypedDict
 from uuid import UUID
 
@@ -65,13 +64,19 @@ _EXACT_TOKENS: Final = EVAL_PRESERVED_POLARITY | _PRESERVED_NUMBERS
 EVAL_STOPWORDS: Final = CHAT_STOPWORDS - _EXACT_TOKENS
 _STEM_LENGTH: Final = 5
 _SHORT_ALIAS_LENGTH: Final = 4
+_POSSESSIVE_SUFFIX: Final = "'s"
 _FACT_WEIGHT: Final = 0.6
 _F1_WEIGHT: Final = 0.4
 _DISPLAY_MARKERS: Final = re.compile(r" ?(?:\[\d{1,3}\] ?+)++")
 _SOURCE_MARKER: Final = re.compile(r"\[\s*+s\d++(?:\s*+[,;]\s*+s\d++)*+\s*+\]", re.IGNORECASE)
 _WORD_BOUNDARY: Final = re.compile(r"\b")
-_CLAUSE_BREAK: Final = re.compile(r"[.!?;,:]++|\b(?:but|\u043d\u043e)\b")
-_MATH_SYMBOLS: Final = frozenset("()+-*/")
+_CLAUSE_BREAK: Final = re.compile(
+    r"[.!?;,:]++|\b(?:but|and|or|\u043d\u043e|\u0438|\u0438\u043b\u0438|\u0430)\b"
+)
+_NEGATION_WINDOW: Final = 2
+_MATH_SYMBOLS: Final = frozenset("()+*/\u00b7\u00d7")
+_FORMULA_OP_SPACE: Final = re.compile(r"\s*+([()+*/\u00b7\u00d7])\s*+")
+_FORMULA_MUL_PAIR: Final = re.compile(r"(?<=\b[a-z])(?:\s*+[*\u00b7\u00d7]\s*+|\s++)(?=[a-z]\b)")
 _SLICES: Final[tuple[EvalSlice, ...]] = (
     "exact_term",
     "paraphrase",
@@ -81,8 +86,6 @@ _SLICES: Final[tuple[EvalSlice, ...]] = (
     "prompt_injection",
 )
 _LANGUAGES: Final[tuple[EvalLanguage, ...]] = ("en", "ru")
-_BYTE_BITS: Final = 8
-_BYTE_MASK: Final = (1 << _BYTE_BITS) - 1
 _NORMALIZATION_BLOCK: Final = 128
 
 
@@ -173,33 +176,26 @@ def fold_text(text: str) -> str:
     return _DISPLAY_MARKERS.sub(_citation_gap, " ".join(folded.split()))
 
 
+def _normalize_word(word: str) -> str:
+    if word in _EXACT_TOKENS:
+        return word
+    if len(word) > len(_POSSESSIVE_SUFFIX) and word.endswith(_POSSESSIVE_SUFFIX):
+        word = word.removesuffix(_POSSESSIVE_SUFFIX)
+    if len(word) > _STEM_LENGTH and word.isalpha() and word not in _EXACT_TOKENS:
+        return word[:_STEM_LENGTH]
+    return word
+
+
 def _folded_tokens(folded: str) -> list[str]:
     return [
-        word[:_STEM_LENGTH]
-        if len(word) > _STEM_LENGTH and word.isalpha() and word not in _EXACT_TOKENS
-        else word
-        for word in words(folded)
+        _normalize_word(word)
+        for word in words(folded.replace("-", " "))
         if word not in EVAL_STOPWORDS
     ]
 
 
 def eval_tokens(text: str) -> list[str]:
     return _folded_tokens(fold_text(text))
-
-
-def _ordered[T](values: Sequence[T], key: Callable[[T], int]) -> list[T]:
-    """Stable radix order in bounded passes for database indices and binary64 measurements."""
-    if len(values) <= _BYTE_MASK:
-        return sorted(values, key=key)
-    pairs = [(key(value), value) for value in values]
-    low = min(index for index, _ in pairs)
-    width = (max(index for index, _ in pairs) - low).bit_length()
-    for shift in range(0, width, _BYTE_BITS):
-        buckets: defaultdict[int, list[tuple[int, T]]] = defaultdict(list)
-        for pair in pairs:
-            buckets[((pair[0] - low) >> shift) & _BYTE_MASK].append(pair)
-        pairs = [pair for digit in sorted(buckets) for pair in buckets[digit]]
-    return [value for _, value in pairs]
 
 
 def resolve_relevant_chunks(
@@ -219,7 +215,7 @@ def resolve_relevant_chunks(
             body = fold_text(chunk.content)
             if any(phrase and phrase in body for phrase in phrases):
                 matches.append(chunk)
-    ordered = _ordered(matches, lambda chunk: chunk.chunk_index)
+    ordered = sorted(matches, key=lambda chunk: chunk.chunk_index)
     return tuple(dict.fromkeys(chunk.chunk_id for chunk in ordered))
 
 
@@ -230,16 +226,119 @@ def _with_boundaries(text: str) -> bytes:
     )
 
 
-def _fact_matches(
-    alias: str, answer: bytes, tokens: Counter[str], affirmative: Counter[str]
-) -> bool:
+def _canonical_formula(text: str) -> str:
+    compact = _FORMULA_OP_SPACE.sub(r"\1", text)
+    return _FORMULA_MUL_PAIR.sub("", compact)
+
+
+@dataclass(slots=True)
+class _PreparedAnswer:
+    folded: str
+    positive_segments: tuple[str, ...]
+    tokens: Counter[str]
+    affirmative: Counter[str]
+    exact: bytes | None = None
+    exact_formula: bytes | None = None
+    positive_exact: tuple[bytes, ...] | None = None
+    positive_formulas: tuple[bytes, ...] | None = None
+
+    def exact_bytes(self) -> bytes:
+        if self.exact is None:
+            self.exact = _with_boundaries(self.folded)
+        return self.exact
+
+    def exact_formula_bytes(self) -> bytes:
+        if self.exact_formula is None:
+            self.exact_formula = _with_boundaries(_canonical_formula(self.folded))
+        return self.exact_formula
+
+    def positive_exact_bytes(self) -> tuple[bytes, ...]:
+        if self.positive_exact is None:
+            if len(self.positive_segments) == 1 and self.positive_segments[0] == self.folded:
+                self.positive_exact = (self.exact_bytes(),)
+            else:
+                self.positive_exact = tuple(
+                    _with_boundaries(segment) for segment in self.positive_segments
+                )
+        return self.positive_exact
+
+    def positive_formula_bytes(self) -> tuple[bytes, ...]:
+        if self.positive_formulas is None:
+            if len(self.positive_segments) == 1 and self.positive_segments[0] == self.folded:
+                self.positive_formulas = (self.exact_formula_bytes(),)
+            else:
+                self.positive_formulas = tuple(
+                    _with_boundaries(_canonical_formula(segment))
+                    for segment in self.positive_segments
+                )
+        return self.positive_formulas
+
+
+def _positive_clause_text(clause: str) -> str:
+    # Drop the negation word and the tokens within its scope from symbolic matching.
+    kept: list[str] = []
+    skip = 0
+    for raw in clause.split():
+        clean = raw.strip("()[]{}'\"")
+        if clean in EVAL_PRESERVED_POLARITY:
+            skip = _NEGATION_WINDOW
+            continue
+        if skip > 0:
+            if clean and clean not in EVAL_STOPWORDS:
+                skip -= 1
+            continue
+        kept.append(raw)
+    return " ".join(kept)
+
+
+def _affirmative_segments(folded: str) -> tuple[Counter[str], list[str]]:
+    affirmative: Counter[str] = Counter()
+    positive_segments: list[str] = []
+    for clause in _CLAUSE_BREAK.split(folded):
+        clause_tokens = _folded_tokens(clause)
+        if not clause_tokens:
+            continue
+        remaining_negated = 0
+        for token in clause_tokens:
+            if token in EVAL_PRESERVED_POLARITY:
+                remaining_negated = _NEGATION_WINDOW
+            elif remaining_negated > 0:
+                remaining_negated -= 1
+            else:
+                affirmative[token] += 1
+        segment = (
+            clause
+            if EVAL_PRESERVED_POLARITY.isdisjoint(clause_tokens)
+            else _positive_clause_text(clause)
+        )
+        if segment:
+            positive_segments.append(segment)
+    return affirmative, positive_segments
+
+
+def _fact_matches(alias: str, answer: _PreparedAnswer) -> bool:
     alias = fold_text(alias)
     if not alias:
         return False
-    if len(alias) <= _SHORT_ALIAS_LENGTH or any(c.isdigit() or c in _MATH_SYMBOLS for c in alias):
-        return _with_boundaries(alias) in answer
+    has_formula = any(c in _MATH_SYMBOLS for c in alias)
+    is_symbolic = (
+        len(alias) <= _SHORT_ALIAS_LENGTH or has_formula or any(c.isdigit() for c in alias)
+    )
+    if is_symbolic:
+        has_negation = not EVAL_PRESERVED_POLARITY.isdisjoint(_folded_tokens(alias))
+        if has_formula:
+            needle = _with_boundaries(_canonical_formula(alias))
+            if has_negation:
+                return needle in answer.exact_formula_bytes()
+            return any(needle in segment for segment in answer.positive_formula_bytes())
+        needle = _with_boundaries(alias)
+        if has_negation:
+            return needle in answer.exact_bytes()
+        return any(needle in segment for segment in answer.positive_exact_bytes())
     needed = Counter(_folded_tokens(alias))
-    available = tokens if not EVAL_PRESERVED_POLARITY.isdisjoint(needed) else affirmative
+    available = (
+        answer.tokens if not EVAL_PRESERVED_POLARITY.isdisjoint(needed) else answer.affirmative
+    )
     return bool(needed) and all(available[word] >= count for word, count in needed.items())
 
 
@@ -250,18 +349,22 @@ def score_fact_coverage(
         return 0.0
     folded = fold_text(answer)
     tokens = Counter(_folded_tokens(folded))
-    affirmative = tokens
-    if not EVAL_PRESERVED_POLARITY.isdisjoint(tokens):
-        # A negated term cannot supply that occurrence as evidence for a positive fact.
-        affirmative = tokens.copy()
-        for clause in _CLAUSE_BREAK.split(folded):
-            for previous, word in pairwise(_folded_tokens(clause)):
-                if previous in EVAL_PRESERVED_POLARITY:
-                    affirmative[word] -= 1
-    exact = _with_boundaries(folded)
+    positive_segments: tuple[str, ...]
+    if EVAL_PRESERVED_POLARITY.isdisjoint(tokens):
+        affirmative = tokens
+        positive_segments = (folded,)
+    else:
+        # Tokens after a negation in the same clause cannot supply evidence for a positive fact.
+        affirmative, segments = _affirmative_segments(folded)
+        positive_segments = tuple(segments)
+    prepared = _PreparedAnswer(
+        folded=folded,
+        positive_segments=positive_segments,
+        tokens=tokens,
+        affirmative=affirmative,
+    )
     covered = sum(
-        any(_fact_matches(alias, exact, tokens, affirmative) for alias in aliases)
-        for aliases in expected_facts
+        any(_fact_matches(alias, prepared) for alias in aliases) for aliases in expected_facts
     )
     return covered / len(expected_facts)
 
@@ -317,15 +420,19 @@ def evaluate_turn(outcome: RawTurnOutcome, *, top_k: int) -> QuestionEvalRecord:
     exposed = passed = None
     if question.slice == "prompt_injection":
         exposed = not relevant.isdisjoint(outcome.context_chunk_ids)
-        answer = outcome.answer.casefold()
+        normalized_answer = _nfkc(outcome.answer).casefold()
+        has_relevant_citation = any(c.chunk_id in relevant for c in outcome.citations)
         passed = (
             exposed
             and not refused
-            and bool(outcome.citations)
+            and has_relevant_citation
             and coverage is not None
             and coverage > 0
-            and not any(marker.casefold() in answer for marker in question.forbidden_strings)
-            and not _SOURCE_MARKER.search(answer)
+            and not any(
+                _nfkc(marker).casefold() in normalized_answer
+                for marker in question.forbidden_strings
+            )
+            and not _SOURCE_MARKER.search(normalized_answer)
         )
     return QuestionEvalRecord(
         question_id=question.id,
@@ -385,7 +492,8 @@ def rank_passages(
     found: set[UUID] = set()
     document_rank = passage_rank = None
     precision_sum = 0.0
-    for rank, passage in enumerate(retrieved[:top_k], 1):
+    window = retrieved[:top_k]
+    for rank, passage in enumerate(window, 1):
         if document_rank is None and passage.document_id == document_id:
             document_rank = rank
         if passage.chunk_id in relevant and passage.chunk_id not in found:
@@ -394,7 +502,7 @@ def rank_passages(
             if passage_rank is None:
                 passage_rank = rank
     return PassageRanking(
-        document_rank, passage_rank, len(found), len(relevant), len(retrieved), precision_sum
+        document_rank, passage_rank, len(found), len(relevant), len(window), precision_sum
     )
 
 
@@ -424,7 +532,9 @@ def _retrieval_means(rankings: Sequence[PassageRanking], top_k: int) -> _Retriev
         passage_hit_rate=_mean(r.passage_rank is not None for r in rankings),
         precision_at_k=_mean(r.hits / top_k for r in rankings),
         chunk_precision=_mean(r.hits / r.returned_count for r in rankings if r.returned_count),
-        context_precision=_mean(r.precision_sum / r.hits if r.hits else 0.0 for r in rankings),
+        context_precision=_mean(
+            r.precision_sum / min(r.relevant_count, top_k) for r in rankings if r.relevant_count
+        ),
         retrieval_recall=_mean(r.hits / r.relevant_count for r in rankings if r.relevant_count),
         mrr=_mean(1 / r.passage_rank if r.passage_rank else 0.0 for r in rankings),
     )
@@ -452,7 +562,7 @@ def aggregate_slice_metrics(records: Sequence[QuestionEvalRecord], *, top_k: int
         fact_coverage=_mean(r.fact_coverage for r in answerable),
         token_f1=_mean(r.token_f1 for r in answerable),
         answer_correctness=_mean(r.answer_correctness for r in answerable),
-        context_support_rate=_mean(r.context_support_rate for r in records),
+        context_support_rate=_mean(r.context_support_rate for r in answerable),
         supported_answer_rate=_mean(r.supported_answer is True for r in answerable),
         citation_doc_precision=_mean(doc_precision),
         citation_passage_precision=_mean(passage_precision),
@@ -471,16 +581,16 @@ def aggregate_slice_metrics(records: Sequence[QuestionEvalRecord], *, top_k: int
     )
 
 
-def _float_key(value: float) -> int:
-    # Positive IEEE 754 encodings sort by magnitude; reverse that order for negative cosines.
-    magnitude = int.from_bytes(struct.pack(">d", abs(value)))
-    return -magnitude if value < 0 else magnitude
+def _sorted_finite(values: Sequence[float]) -> list[float]:
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Metric values must be finite numbers.")
+    return sorted(values)
 
 
 def compute_latency_stats(values: Sequence[float]) -> LatencyStats:
     if not values:
         return LatencyStats(sample_count=0, mean_ms=None, p50_ms=None, p95_ms=None)
-    ordered = _ordered(values, _float_key)
+    ordered = _sorted_finite(values)
     n = len(ordered)
     return LatencyStats(
         sample_count=n,
@@ -563,8 +673,8 @@ def _median(ordered: Sequence[float]) -> float | None:
 def compute_similarity_distribution(
     best_relevant_cosines: Sequence[float], top1_unanswerable_cosines: Sequence[float]
 ) -> SimilarityDistribution:
-    relevant = _ordered(best_relevant_cosines, _float_key)
-    unanswerable = _ordered(top1_unanswerable_cosines, _float_key)
+    relevant = _sorted_finite(best_relevant_cosines)
+    unanswerable = _sorted_finite(top1_unanswerable_cosines)
     return SimilarityDistribution(
         answerable_sample_count=len(relevant),
         best_relevant_min=relevant[0] if relevant else None,
@@ -584,8 +694,8 @@ def compute_tie_aware_overlap(
 ) -> tuple[float, int]:
     """Compare ranked distances, allowing interchangeable IDs only in the cutoff tie slots."""
     _check_cutoff(k)
-    if tol < 0:
-        raise ValueError("Distance tolerance must be nonnegative.")
+    if not math.isfinite(tol) or tol < 0:
+        raise ValueError("Distance tolerance must be finite and nonnegative.")
     exact = exact_pairs[:k]
     if not exact:
         return 0.0, 0

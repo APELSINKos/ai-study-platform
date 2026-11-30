@@ -37,7 +37,7 @@ _PROVENANCE: Final = EvalProvenance(
     live=False,
     llm_model="extractive-v1",
     embedding_model="hashing-v1",
-    question_count=4,
+    question_count=5,
     document_count=2,
     chunk_count=6,
     chunk_size_chars=1200,
@@ -91,6 +91,9 @@ def _records() -> list[QuestionEvalRecord]:
     translated = answered.model_copy(
         update={"question_id": "cache-rule", "language": "ru", "slice": "paraphrase"}
     )
+    follow_up = answered.model_copy(
+        update={"question_id": "cache-followup", "language": "en", "slice": "follow_up"}
+    )
     injection = answered.model_copy(
         update={
             "question_id": "source-rule",
@@ -123,7 +126,7 @@ def _records() -> list[QuestionEvalRecord]:
             "completion_tokens": 0,
         }
     )
-    return [answered, translated, injection, absent]
+    return [answered, translated, follow_up, injection, absent]
 
 
 @pytest.fixture(scope="module")
@@ -259,8 +262,31 @@ def test_live_runs_require_a_baseline_and_skip_absolute_offline_floors(
         r"pass --baseline to compare against a saved live baseline\.$",
     ):
         evaluate_gates(live)
+    with pytest.raises(ValueError, match="live/offline"):
+        evaluate_gates(live, baseline=report)
+    with pytest.raises(ValueError, match="dataset_sha256"):
+        evaluate_gates(
+            live,
+            baseline=live.model_copy(
+                update={
+                    "provenance": live.provenance.model_copy(update={"dataset_sha256": "cd" * 32})
+                }
+            ),
+        )
+    with pytest.raises(ValueError, match="top_k"):
+        evaluate_gates(
+            live,
+            baseline=live.model_copy(
+                update={"provenance": live.provenance.model_copy(update={"top_k": 3})}
+            ),
+        )
     checks = evaluate_gates(live, baseline=live)
     assert all(c.name.startswith("baseline.") and c.passed for c in checks)
+    clamped = evaluate_gates(
+        _with_rate(report, "false_refusal_rate", 0.99),
+        baseline=_with_rate(report, "false_refusal_rate", 0.99),
+    )
+    assert next(c for c in clamped if c.name == "baseline.false_refusal_rate").threshold == 1.0
 
 
 @pytest.mark.parametrize(
@@ -278,14 +304,14 @@ def test_baseline_floor_allows_at_most_three_points(
 
 
 def test_false_refusal_has_a_ceiling_and_delta_can_be_configured(report: EvaluationReport) -> None:
-    baseline = _with_rate(report, "false_refusal_rate", 0.2)
-    worse = _with_rate(report, "false_refusal_rate", 0.24)
+    baseline = _with_rate(report, "false_refusal_rate", 0.1)
+    worse = _with_rate(report, "false_refusal_rate", 0.14)
     gate = next(
         c
         for c in evaluate_gates(worse, baseline=baseline)
         if c.name == "baseline.false_refusal_rate"
     )
-    assert gate.threshold == pytest.approx(0.23)
+    assert gate.threshold == pytest.approx(0.13)
     assert not gate.passed
     assert all(
         c.passed for c in evaluate_gates(worse, baseline=baseline, max_regression_delta=0.04)
@@ -414,7 +440,7 @@ def test_detailed_report_round_trips_and_renders_counts_comparisons_and_controls
         "Prompt tokens",
         "Completion tokens",
         "| keyword | Embedding | 0 |",
-        "| hybrid | Generation | 3 |",
+        "| hybrid | Generation | 4 |",
         "## Threshold calibration sweep",
         "### Similarity distribution",
         "| Best relevant | 2 | -0.200 | 0.200 |",
@@ -424,7 +450,7 @@ def test_detailed_report_round_trips_and_renders_counts_comparisons_and_controls
         "Plan verified",
         "Passage recall",
         "## Regression gates",
-        "| false_refusal_rate | 0.000 | <= 0.250 | 3 | Pass |",
+        "| false_refusal_rate | 0.000 | <= 0.150 | 4 | Pass |",
         "## Caveats",
         "regression signal",
         "extractive",
@@ -487,9 +513,40 @@ def test_write_report_creates_utf8_lf_files_in_the_output_directory(
     assert EvaluationReport.model_validate_json(json_path.read_bytes()) == report
 
 
-@pytest.mark.parametrize("prefix", ["", "..", "../outside", r"..\outside"])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        "..",
+        "../outside",
+        r"..\outside",
+        "foo:bar",
+        "CON",
+        "nul.report",
+        "trailing.",
+        "bad name",
+    ],
+)
 def test_report_prefix_must_stay_in_the_output_directory(
     report: EvaluationReport, tmp_path: Path, prefix: str
 ) -> None:
     with pytest.raises(ValueError, match="filename stem"):
         write_report(report, tmp_path, prefix)
+
+
+def test_markdown_omits_paired_differences_for_single_mode_and_hides_provider_keys(
+    report: EvaluationReport,
+) -> None:
+    single = report.model_copy(
+        update={
+            "provenance": _PROVENANCE.model_copy(
+                update={"llm_model": "gsk_secret", "embedding_model": "hf_secret"}
+            ),
+            "modes": {"hybrid": report.modes["hybrid"]},
+        }
+    )
+    output = render_markdown(single)
+    assert "## Paired mode differences" not in output
+    assert "gsk_secret" not in output
+    assert "hf_secret" not in output
+    assert "(withheld)" in output

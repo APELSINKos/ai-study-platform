@@ -3,6 +3,7 @@
 import logging
 import math
 import random
+import sys
 import time
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -30,9 +31,10 @@ from sqlalchemy import (
     insert,
     select,
     text,
+    update,
 )
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import ArgumentError
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.compiler import SQLCompiler
@@ -52,7 +54,12 @@ from app.rag.context import build_context
 from app.rag.query import build_chat_embedding_query, build_chat_keyword_query
 from app.rag.retriever import CANDIDATES_PER_LIST, RRF_K, RetrievedChunk, Retriever
 from app.rag.service import CHAT_TOP_K, RAGService
-from app.rag.vector_store import VectorCandidate, VectorStore, nearest_statement
+from app.rag.vector_store import (
+    ITERATIVE_SCAN_MODE,
+    VectorCandidate,
+    VectorStore,
+    nearest_statement,
+)
 from app.schemas.search import SearchMode
 from evaluation.metrics import (
     IngestedChunk,
@@ -119,10 +126,36 @@ _CONTENT_TYPES: Final[dict[str, DocumentContentType]] = {
     ".txt": "text/plain",
 }
 _SWEEP_MODES: Final[tuple[Literal["vector", "hybrid"], ...]] = ("vector", "hybrid")
+_REQUIRED_DRIVER: Final = "postgresql+psycopg"
+_FORBIDDEN_QUERY_OPTIONS: Final = frozenset(
+    {"dbname", "database", "service", "servicefile", "conninfo", "options"}
+)
+_MAINTENANCE_KEEPALIVES: Final[dict[str, int]] = {
+    "keepalives": 1,
+    "keepalives_idle": 30,
+    "keepalives_interval": 10,
+    "keepalives_count": 5,
+}
+_MANIFOLD_PARENTS: Final = 3
+_MANIFOLD_PERTURBATION: Final = 0.05
+_RUN_PREFIX_SHIFT: Final = 32
+_DOC_ORDER_SHIFT: Final = 16
+_logger = logging.getLogger(__name__)
 
 
 class EvaluationError(RuntimeError):
     """A corpus or database invariant prevented evaluation."""
+
+
+def _query_database_names(url: URL) -> set[str]:
+    names: set[str] = set()
+    for key in ("dbname", "database"):
+        raw = url.query.get(key)
+        if isinstance(raw, str):
+            names.add(raw)
+        elif raw is not None:
+            names.update(raw)
+    return names
 
 
 def resolve_eval_database_url(base_url: str, override_url: str | None = None) -> str:
@@ -136,12 +169,13 @@ def resolve_eval_database_url(base_url: str, override_url: str | None = None) ->
         )
     except (ArgumentError, ValueError):
         raise ValueError("Invalid evaluation database URL.") from None
+    base_databases = {base.database, *_query_database_names(base)}
     if (
         target.database != EVAL_DATABASE_NAME
         or target.database in FORBIDDEN_EVAL_DATABASES
-        or target.database == base.database
-        or target.get_backend_name() != "postgresql"
-        or {"dbname", "database"}.intersection(target.query)
+        or target.database in base_databases
+        or target.drivername != _REQUIRED_DRIVER
+        or _FORBIDDEN_QUERY_OPTIONS.intersection(target.query)
     ):
         raise ValueError("Evaluation requires a separate PostgreSQL database named study_eval.")
     return target.render_as_string(hide_password=False)
@@ -153,6 +187,7 @@ def _locked_maintenance(target: URL) -> Iterator[Connection]:
         target.set(database=MAINTENANCE_DATABASE),
         isolation_level="AUTOCOMMIT",
         hide_parameters=True,
+        connect_args=_MAINTENANCE_KEEPALIVES,
     )
     try:
         with engine.connect() as connection:
@@ -161,7 +196,11 @@ def _locked_maintenance(target: URL) -> Iterator[Connection]:
             try:
                 yield connection
             finally:
-                connection.execute(text("SELECT pg_advisory_unlock(:key)"), params)
+                try:
+                    connection.execute(text("SELECT pg_advisory_unlock(:key)"), params)
+                except SQLAlchemyError:
+                    # Disposing the maintenance engine below closes the session and frees the lock.
+                    _logger.warning("evaluation_advisory_unlock_skipped")
     finally:
         engine.dispose()
 
@@ -169,7 +208,8 @@ def _locked_maintenance(target: URL) -> Iterator[Connection]:
 def _migrate(url: str) -> None:
     # A programmatic config keeps the migration env from reinstalling the CLI's log handlers.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    script_location = str(Path(__file__).resolve().parents[1] / "alembic").replace("%", "%%")
+    config.set_main_option("script_location", script_location)
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     logger = logging.getLogger("alembic")
     previous_level = logger.level
@@ -249,8 +289,13 @@ def _run_user(factory: sessionmaker[Session]) -> Iterator[UUID]:
     try:
         yield owner_id
     finally:
-        with factory.begin() as session:
-            session.execute(delete(User).where(User.id == owner_id))
+        try:
+            with factory.begin() as session:
+                session.execute(delete(User).where(User.id == owner_id))
+        except SQLAlchemyError:
+            if sys.exc_info()[0] is None:
+                raise
+            _logger.warning("evaluation_user_cleanup_failed")
 
 
 def _upload(
@@ -332,7 +377,24 @@ def _references(questions: Sequence[EvalQuestion], corpus: _Corpus) -> list[_Que
 
 def _rebuild_index(session: Session) -> None:
     session.execute(text(f"REINDEX INDEX {HNSW_INDEX_NAME}"))
+    session.execute(text("ANALYZE documents"))
     session.execute(text("ANALYZE document_chunks"))
+
+
+def _stabilize_chunk_ids(session: Session, owner_id: UUID, workspace_id: UUID) -> None:
+    """Assign run-unique chunk UUIDs ordered by (filename, chunk_index) for deterministic ties."""
+    rows = session.execute(
+        select(DocumentChunk.id, Document.original_filename, DocumentChunk.chunk_index)
+        .join(Document, DocumentChunk.document_id == Document.id)
+        .where(Document.workspace_id == workspace_id, Document.status == "ready")
+        .order_by(Document.original_filename, DocumentChunk.chunk_index)
+    ).all()
+    prefix = (owner_id.int >> _RUN_PREFIX_SHIFT) << _RUN_PREFIX_SHIFT
+    doc_order: dict[str, int] = {}
+    for old_id, filename, chunk_index in rows:
+        doc_pos = doc_order.setdefault(filename, len(doc_order) + 1)
+        new_id = UUID(int=prefix | (doc_pos << _DOC_ORDER_SHIFT) | chunk_index)
+        session.execute(update(DocumentChunk).where(DocumentChunk.id == old_id).values(id=new_id))
 
 
 def _ingest(  # noqa: PLR0913 -- the pipeline has separate analysis and embedding providers
@@ -364,6 +426,8 @@ def _ingest(  # noqa: PLR0913 -- the pipeline has separate analysis and embeddin
                 raise EvaluationError(
                     f"Corpus ingestion ended with {outcome.kind} ({outcome.code})."
                 )
+    with factory.begin() as session:
+        _stabilize_chunk_ids(session, owner_id, workspace_id)
     with factory() as session:
         return _read_corpus(session, workspace_id)
 
@@ -384,7 +448,7 @@ def _score_turn(  # noqa: PLR0913 -- scores the unmodified production turn
         history=case.history,
         mode=mode,
         top_k=top_k,
-        end_read_tx=session.commit,
+        end_read_tx=session.rollback,
     )
     wall_ms = (time.perf_counter() - started) * MS_PER_SECOND
     context = build_context(result.retrieved_chunks)
@@ -468,7 +532,7 @@ def _similarities(
         best = session.scalar(statement)
         if best is not None:
             population = best_relevant if query.case.relevant_ids else top_unanswerable
-            population.append(best)
+            population.append(max(-1.0, min(1.0, float(best))))
     return compute_similarity_distribution(best_relevant, top_unanswerable)
 
 
@@ -496,7 +560,7 @@ def run_threshold_sweep(  # noqa: PLR0913 -- the two retrieval settings are inde
                 for query in queries:
                     hits = retriever.retrieve(
                         corpus.workspace_id,
-                        query.keywords,
+                        "" if mode == "vector" else query.keywords,
                         query.vector,
                         embedding_model=embedding_model,
                         mode=mode,
@@ -586,6 +650,11 @@ def _read_arm(
             ]["Plan"]
             if _uses_hnsw(plan) != (arm != "exact"):
                 verified = False
+            if arm != "exact":
+                expected_scan = ITERATIVE_SCAN_MODE if arm == "hnsw_iterative" else "off"
+                actual_scan = session.scalar(text("SELECT current_setting('hnsw.iterative_scan')"))
+                if actual_scan != expected_scan:
+                    verified = False
             candidates.append(found)
     return _ArmResults(verified=bool(queries) and verified, candidates=candidates)
 
@@ -630,9 +699,19 @@ def _score_arm(
     )
 
 
-def _random_vector(rng: random.Random) -> list[float]:
-    values = [rng.uniform(-1.0, 1.0) for _ in range(EMBEDDING_DIMENSIONS)]
+def _manifold_vector(rng: random.Random, corpus_vectors: Sequence[Sequence[float]]) -> list[float]:
+    """Mix corpus embeddings with small Gaussian noise so controls stay near the embedding cone."""
+    sample_size = min(_MANIFOLD_PARENTS, len(corpus_vectors))
+    parents = rng.sample(corpus_vectors, sample_size)
+    weights = [rng.uniform(0.2, 1.0) for _ in range(sample_size)]
+    values = [
+        math.fsum(weight * parent[dim] for weight, parent in zip(weights, parents, strict=True))
+        + rng.gauss(0.0, _MANIFOLD_PERTURBATION)
+        for dim in range(EMBEDDING_DIMENSIONS)
+    ]
     norm = math.hypot(*values)
+    if norm == 0.0:
+        return [1.0 if dim == 0 else 0.0 for dim in range(EMBEDDING_DIMENSIONS)]
     return [value / norm for value in values]
 
 
@@ -693,6 +772,9 @@ def _add_decoys(
         .where(DocumentChunk.workspace_id == corpus_id, Document.status == "ready")
         .order_by(Document.original_filename, DocumentChunk.chunk_index)
     ).all()
+    corpus_vectors: list[list[float]] = [
+        [float(v) for v in chunk.embedding] for chunk in chunks if chunk.embedding is not None
+    ]
     for decoy_id in decoy_ids:
         session.execute(
             insert(Workspace).values(id=decoy_id, owner_id=owner_id, name="Evaluation decoy")
@@ -711,7 +793,9 @@ def _add_decoys(
                     "page_start": chunk.page_start,
                     "page_end": chunk.page_end,
                     "char_count": chunk.char_count,
-                    "embedding": chunk.embedding if rng is None else _random_vector(rng),
+                    "embedding": (
+                        chunk.embedding if rng is None else _manifold_vector(rng, corpus_vectors)
+                    ),
                 }
                 for chunk in chunks
             ],
@@ -768,12 +852,17 @@ def run_hnsw_duplicate_probe(  # noqa: PLR0913 -- the ladder and control are ind
                 )
         finally:
             if decoys:
-                with factory.begin() as session:
-                    session.execute(
-                        delete(Workspace).where(
-                            Workspace.owner_id == owner_id, Workspace.id.in_(decoys)
+                try:
+                    with factory.begin() as session:
+                        session.execute(
+                            delete(Workspace).where(
+                                Workspace.owner_id == owner_id, Workspace.id.in_(decoys)
+                            )
                         )
-                    )
+                except SQLAlchemyError:
+                    if sys.exc_info()[0] is None:
+                        raise
+                    _logger.warning("evaluation_decoy_cleanup_failed")
         return reports
 
     levels = measure(decoy_levels, None)
@@ -805,7 +894,11 @@ def run_evaluation(  # noqa: PLR0913 -- independent providers, diagnostics and t
     modes = tuple(dict.fromkeys(modes))
     if not modes or top_k < 1:
         raise ValueError("Evaluation needs at least one mode and a positive top_k.")
+    if embedder.model_name != query_embedder.model_name:
+        raise ValueError("Ingestion embedder and query embedder must use the same model_name.")
     dataset, paths, fingerprint = load_dataset(dataset_dir)
+    if not paths:
+        raise EvaluationError("The evaluation corpus directory contains no files.")
     sessions = (
         _managed_sessions(resolve_eval_database_url(settings.database_url, database_url))
         if session_factory is None
@@ -819,8 +912,9 @@ def run_evaluation(  # noqa: PLR0913 -- independent providers, diagnostics and t
         with factory() as session:
             _rebuild_index(session)
             session.commit()
+            store = VectorStore(session)
             service = RAGService(
-                store=VectorStore(session),
+                store=store,
                 embedder=query_embedder,
                 llm=chat_llm,
                 embedding_model=query_embedder.model_name,
@@ -829,14 +923,18 @@ def run_evaluation(  # noqa: PLR0913 -- independent providers, diagnostics and t
                 + settings.chat_llm_timeout_seconds,
             )
             warmup = cases[0]
-            service.answer(
-                corpus.workspace_id,
-                warmup.reference.question,
-                history=warmup.history,
-                mode=modes[0],
-                top_k=top_k,
-                end_read_tx=session.commit,
-            )
+            if live:
+                store.scope(corpus.workspace_id, embedding_model=query_embedder.model_name)
+                session.rollback()
+            else:
+                service.answer(
+                    corpus.workspace_id,
+                    warmup.reference.question,
+                    history=warmup.history,
+                    mode=modes[0],
+                    top_k=top_k,
+                    end_read_tx=session.rollback,
+                )
             for mode in modes:
                 turns = [
                     _score_turn(service, session, corpus, case, mode=mode, top_k=top_k)

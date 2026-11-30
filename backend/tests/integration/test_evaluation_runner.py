@@ -85,6 +85,22 @@ def test_eval_cannot_be_the_configured_database_or_redirected_by_a_query_option(
             target.set(database="course").render_as_string(hide_password=False),
             url + "&dbname=study",
         )
+    with pytest.raises(ValueError, match="separate"):
+        resolve_eval_database_url(
+            target.set(database="course").render_as_string(hide_password=False)
+            + "&dbname=study_eval",
+            url,
+        )
+    with pytest.raises(ValueError, match="separate"):
+        resolve_eval_database_url(
+            target.set(database="course").render_as_string(hide_password=False),
+            url + "&service=prod",
+        )
+    with pytest.raises(ValueError, match="separate"):
+        resolve_eval_database_url(
+            target.set(database="course").render_as_string(hide_password=False),
+            target.set(drivername="postgresql").render_as_string(hide_password=False),
+        )
 
 
 @pytest.mark.parametrize("current_database", ["study_test", EVAL_DATABASE_NAME])
@@ -409,14 +425,52 @@ def test_cli_saves_and_prints_failed_gates(
     assert "hybrid_present" in capsys.readouterr().out
 
 
+def test_cli_hybrid_check_gates_passes_and_failed_update_baseline_does_not_overwrite(
+    tmp_path: Path,
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+) -> None:
+    assert (
+        run.main(
+            ["--no-save", "--check-gates", "--modes", "hybrid", *_QUICK],
+            settings=settings,
+            session_factory=session_factory,
+        )
+        == 0
+    )
+    baseline_json = tmp_path / "baseline-offline.json"
+    baseline_json.write_text("sentinel", encoding="utf-8")
+    assert (
+        run.main(
+            [
+                "--output-dir",
+                str(tmp_path),
+                "--update-baseline",
+                "--check-gates",
+                "--modes",
+                "keyword",
+                *_QUICK,
+            ],
+            settings=settings,
+            session_factory=session_factory,
+        )
+        == 1
+    )
+    assert baseline_json.read_text(encoding="utf-8") == "sentinel"
+
+
 @pytest.mark.parametrize(
     ("arguments", "expected"),
     [
         (["--live", "--update-baseline"], "--update-baseline"),
         (["--live", "--check-gates"], "--baseline"),
+        (["--baseline", "saved.json"], "--check-gates"),
         (["--update-baseline", "--no-save"], "--no-save"),
         (["--update-baseline", "--output-prefix", "trial"], "--output-prefix"),
         (["--live", "--output-prefix", "baseline-offline"], "--update-baseline"),
+        (["--live", "--output-prefix", "BASELINE-OFFLINE"], "--update-baseline"),
+        (["--live", "--output-prefix", "../outside"], "filename stem"),
+        (["--live", "--output-prefix", "CON"], "filename stem"),
         (["--top-k", "0"], "--top-k"),
     ],
 )

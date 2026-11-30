@@ -1,10 +1,12 @@
 """Regression checks and portable reports for a completed evaluation."""
 
 import math
+import os
 import re
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Final
 
 from app.schemas.search import SearchMode
@@ -12,6 +14,7 @@ from evaluation.metrics import METRIC_VERSION, rank_passages
 from evaluation.schema import (
     EvalLanguage,
     EvalProvenance,
+    EvalSlice,
     EvaluationReport,
     GateCheckResult,
     HnswDuplicateReport,
@@ -28,22 +31,28 @@ _LANGUAGE_GATES: Final[dict[str, EvalLanguage]] = {
     "by_language.en.passage_hit_rate": "en",
     "by_language.ru.passage_hit_rate": "ru",
 }
+_SLICE_GATES: Final[dict[str, EvalSlice]] = {
+    "by_slice.follow_up.passage_hit_rate": "follow_up",
+}
 _CEILINGS: Final = frozenset({"false_refusal_rate", "semantic_degradations"})
 _NO_DROP: Final = frozenset({"injection_exposure_rate", "prompt_injection_pass_rate"})
 DEFAULT_OFFLINE_GATES: Final = {
-    "doc_hit_rate": 0.80,
-    "passage_hit_rate": 0.70,
-    "retrieval_recall": 0.50,
-    "mrr": 0.55,
-    "context_precision": 0.55,
-    "supported_answer_rate": 0.50,
-    "false_refusal_rate": 0.25,
-    "unanswerable_refusal_recall": 0.50,
+    "doc_hit_rate": 0.85,
+    "passage_hit_rate": 0.85,
+    "retrieval_recall": 0.80,
+    "mrr": 0.75,
+    "context_precision": 0.75,
+    "fact_coverage": 0.55,
+    "context_support_rate": 0.90,
+    "supported_answer_rate": 0.65,
+    "false_refusal_rate": 0.15,
+    "unanswerable_refusal_recall": 0.15,
     "injection_exposure_rate": 1.0,
     "prompt_injection_pass_rate": 1.0,
     "semantic_degradations": 0.0,
-    "by_language.en.passage_hit_rate": 0.65,
-    "by_language.ru.passage_hit_rate": 0.65,
+    "by_language.en.passage_hit_rate": 0.80,
+    "by_language.ru.passage_hit_rate": 0.80,
+    "by_slice.follow_up.passage_hit_rate": 0.75,
 }
 _RATE_LABELS: Final = {
     "doc_hit_rate": "Doc Hit@k",
@@ -78,6 +87,28 @@ _BREAKDOWN_RATES: Final = (
 )
 _EXAMPLE_LIMIT: Final = 3
 _PUBLIC_LABEL: Final = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._+-]*+")
+_REPORT_PREFIX: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*+")
+_SECRET_PREFIXES: Final = ("sk-", "gsk_", "hf_", "ghp_", "github_pat_", "aiza", "xai-", "pplx-")
+_WINDOWS_RESERVED_STEMS: Final = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{n}" for n in range(1, 10)),
+        *(f"lpt{n}" for n in range(1, 10)),
+    }
+)
+
+
+def validate_report_prefix(prefix: str) -> None:
+    """Require a portable filename stem safe on both POSIX and Windows filesystems."""
+    if (
+        not _REPORT_PREFIX.fullmatch(prefix)
+        or prefix.endswith(".")
+        or prefix.split(".", 1)[0].casefold() in _WINDOWS_RESERVED_STEMS
+    ):
+        raise ValueError("prefix must be a portable filename stem.")
 
 
 def _rate(metrics: SliceMetrics, name: str) -> MetricValue:
@@ -95,6 +126,11 @@ def _observation(metrics: ModeMetrics, name: str) -> tuple[float | None, int]:
         )
     if name in _LANGUAGE_GATES:
         group = metrics.by_language.get(_LANGUAGE_GATES[name])
+        if group is None:
+            return None, 0
+        rate = group.passage_hit_rate
+    elif name in _SLICE_GATES:
+        group = metrics.by_slice.get(_SLICE_GATES[name])
         if group is None:
             return None, 0
         rate = group.passage_hit_rate
@@ -118,6 +154,15 @@ def _check(
     )
 
 
+def _check_baseline_compatibility(report: EvaluationReport, baseline: EvaluationReport) -> None:
+    if baseline.provenance.live != report.provenance.live:
+        raise ValueError("Baseline live/offline mode must match the current evaluation run.")
+    if baseline.provenance.dataset_sha256 != report.provenance.dataset_sha256:
+        raise ValueError("Baseline dataset_sha256 does not match the current dataset.")
+    if baseline.provenance.top_k != report.provenance.top_k:
+        raise ValueError("Baseline top_k does not match the current evaluation run.")
+
+
 def evaluate_gates(
     report: EvaluationReport,
     *,
@@ -131,6 +176,8 @@ def evaluate_gates(
         )
     if not math.isfinite(max_regression_delta) or max_regression_delta < 0:
         raise ValueError("max_regression_delta must be finite and nonnegative.")
+    if baseline is not None:
+        _check_baseline_compatibility(report, baseline)
     hybrid = report.modes.get("hybrid")
     if hybrid is None:
         return [_check("hybrid_present", (None, 0), 1.0)]
@@ -158,7 +205,8 @@ def evaluate_gates(
         elif name in _NO_DROP:
             threshold = previous
         else:
-            threshold = float(Decimal(str(previous)) + (delta if ceiling else -delta))
+            raw = Decimal(str(previous)) + (delta if ceiling else -delta)
+            threshold = float(min(Decimal(1), max(Decimal(0), raw)))
         checks.append(_check(gate_name, _observation(hybrid, name), threshold, ceiling=ceiling))
     return checks
 
@@ -169,7 +217,8 @@ def render_json(report: EvaluationReport) -> str:
 
 def _label(value: str) -> str:
     # Only display public identifiers in Markdown, even when rendering an imported report.
-    if _PUBLIC_LABEL.fullmatch(value) and not value.lower().startswith("sk-"):
+    lower = value.lower()
+    if _PUBLIC_LABEL.fullmatch(value) and not lower.startswith(_SECRET_PREFIXES):
         return value
     return "(withheld)"
 
@@ -262,33 +311,45 @@ def _paired_differences(report: EvaluationReport) -> str:
         if mode not in report.modes:
             continue
         paired = earlier = later = gained = lost = 0
-        examples: list[str] = []
+        gains: list[str] = []
+        regressions: list[str] = []
         for (current, question_id), hybrid in records.items():
             if current != "hybrid" or (other := records.get((mode, question_id))) is None:
                 continue
             left, right = _passage_rank(hybrid, top_k), _passage_rank(other, top_k)
             rank_gain = (left or top_k + 1) < (right or top_k + 1)
+            rank_loss = (left or top_k + 1) > (right or top_k + 1)
             support_gain = bool(hybrid.supported_answer and not other.supported_answer)
+            support_loss = bool(other.supported_answer and not hybrid.supported_answer)
             paired += 1
             earlier += rank_gain
-            later += (left or top_k + 1) > (right or top_k + 1)
+            later += rank_loss
             gained += support_gain
-            lost += bool(other.supported_answer and not hybrid.supported_answer)
-            if (rank_gain or support_gain) and len(examples) < _EXAMPLE_LIMIT:
+            lost += support_loss
+            if (rank_gain or support_gain) and len(gains) < _EXAMPLE_LIMIT:
                 differences = []
                 if rank_gain:
                     previous = f"rank {right}" if right is not None else "miss"
                     differences.append(f"{previous} to rank {left}")
                 if support_gain:
                     differences.append("gained a supported answer")
-                examples.append(f"{_label(question_id)} ({', '.join(differences)})")
+                gains.append(f"{_label(question_id)} ({', '.join(differences)})")
+            if (rank_loss or support_loss) and len(regressions) < _EXAMPLE_LIMIT:
+                differences = []
+                if rank_loss:
+                    outcome = f"rank {left}" if left is not None else "miss"
+                    differences.append(f"rank {right} to {outcome}")
+                if support_loss:
+                    differences.append("lost a supported answer")
+                regressions.append(f"{_label(question_id)} ({', '.join(differences)})")
         rows.append(
             [
                 mode,
                 str(paired),
                 f"{earlier} / {paired - earlier - later} / {later}",
                 f"{gained} / {lost}",
-                ", ".join(examples) or "\u2014",
+                ", ".join(gains) or "\u2014",
+                ", ".join(regressions) or "\u2014",
             ]
         )
     return _table(
@@ -298,6 +359,7 @@ def _paired_differences(report: EvaluationReport) -> str:
             "First relevant passage rank, hybrid earlier / tied / later",
             "Supported answers gained / lost",
             "Examples of hybrid gains",
+            "Examples of hybrid regressions",
         ),
         rows,
     )
@@ -487,10 +549,10 @@ def render_markdown(report: EvaluationReport) -> str:
                 _breakdown(hybrid.by_slice, "Slice"),
                 "## Hybrid by language",
                 _breakdown(hybrid.by_language, "Language"),
-                "## Paired mode differences",
-                _paired_differences(report),
             )
         )
+        if any(mode in modes for mode in _PAIRED_MODES):
+            sections.extend(("## Paired mode differences", _paired_differences(report)))
     sections.extend(("## Refusal and telemetry summary", _telemetry(modes)))
     if report.threshold_sweep is not None:
         sections.extend(
@@ -513,12 +575,25 @@ def render_markdown(report: EvaluationReport) -> str:
     return "\n\n".join(sections) + "\n"
 
 
+def _atomic_write_utf8(destination: Path, text: str) -> None:
+    if destination.is_symlink():
+        raise ValueError("Refusing to write a report through a symbolic link.")
+    fd, raw_temp = tempfile.mkstemp(dir=destination.parent, prefix=f".{destination.name}.")
+    temp_path = Path(raw_temp)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(temp_path, destination)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
 def write_report(report: EvaluationReport, output_dir: Path, prefix: str) -> tuple[Path, Path]:
-    if not prefix or prefix in {".", ".."} or PureWindowsPath(prefix).name != prefix:
-        raise ValueError("prefix must be a filename stem.")
+    validate_report_prefix(prefix)
     json_text, markdown = render_json(report), render_markdown(report)
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path, markdown_path = output_dir / f"{prefix}.json", output_dir / f"{prefix}.md"
-    json_path.write_text(json_text, encoding="utf-8", newline="\n")
-    markdown_path.write_text(markdown, encoding="utf-8", newline="\n")
+    _atomic_write_utf8(json_path, json_text)
+    _atomic_write_utf8(markdown_path, markdown)
     return json_path, markdown_path

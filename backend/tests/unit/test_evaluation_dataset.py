@@ -14,6 +14,7 @@ from app.documents.cleaning import clean_text
 from app.llm.base import ChatHistoryTurn
 from app.rag.query import _extract_terms, build_chat_embedding_query, build_chat_keyword_query
 from app.rag.retriever import CANDIDATES_PER_LIST
+from evaluation.metrics import score_fact_coverage
 from evaluation.schema import (
     DEFAULT_DATASET_DIR,
     EvalDataset,
@@ -189,6 +190,16 @@ def test_reference_passages_are_specific(loaded: LoadedDataset, chunks: CorpusCh
             assert question.relevant_document is not None
             assert 1 <= len(relevant) <= 5, question.id
             assert len(relevant) < len(chunks[question.relevant_document]), question.id
+
+
+def test_gold_answers_cover_all_expected_facts(loaded: LoadedDataset) -> None:
+    for question in loaded[0].questions:
+        if question.expect_insufficient_context:
+            continue
+        assert (
+            score_fact_coverage(question.expected_answer, question.expected_facts, refused=False)
+            == 1.0
+        ), question.id
 
 
 def test_plain_text_anchors_are_inside_the_passage(

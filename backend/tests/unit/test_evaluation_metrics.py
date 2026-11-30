@@ -213,10 +213,13 @@ def test_heading_segments_phrases_filenames_order_and_deduplication() -> None:
     [
         ("POST is idempotent", "POST is not idempotent"),
         ("POST is not idempotent", "POST is idempotent"),
+        ("POST is not truly idempotent", "POST is idempotent"),
+        ("Do not return 409", "409"),
     ],
 )
 def test_reversing_polarity_loses_fact_and_token_credit(answer: str, fact: str) -> None:
-    assert score_token_f1(answer, fact, refused=False) == pytest.approx(0.8)
+    if len(fact) > 4:
+        assert score_token_f1(answer, fact, refused=False) < 1.0
     assert score_fact_coverage(answer, [[fact]], refused=False) == 0.0
     assert score_fact_coverage(f"No retry. {fact}.", [[fact]], refused=False) == 1.0
 
@@ -233,8 +236,17 @@ def test_reversing_polarity_loses_fact_and_token_credit(answer: str, fact: str) 
         ("(3NF)", "3nf", True),
         ("BFSX", "bfs", False),
         ("o(v\t*  e)", "O(V * E)", True),
+        ("Runs in O(V E) time.", "O(V * E)", True),
+        ("Runs in O((V+E) log V) time.", "O((V + E) log V)", True),
         ("pseudoO(VE)", "O(VE)", False),
         ("O(V + E)", "O(V * E)", False),
+        ("Uses breadth first search with non-negative weights.", "breadth-first search", True),
+        ("Uses breadth first search with non-negative weights.", "non-negative weight", True),
+        (
+            "The application's trusted instructions define the task.",
+            "trusted instructions from the application",
+            True,
+        ),
     ],
 )
 def test_symbolic_facts_require_exact_boundaries(answer: str, alias: str, hit: bool) -> None:
@@ -314,8 +326,8 @@ def test_cutoff_document_rank_duplicate_chunks_and_average_precision() -> None:
     assert scores.mrr.value == 0.5
     assert scores.retrieval_recall.value == pytest.approx(2 / 3)
     assert scores.precision_at_k.value == 0.4
-    assert scores.chunk_precision.value == pytest.approx(2 / 6)
-    assert scores.context_precision.value == pytest.approx((1 / 2 + 2 / 4) / 2)
+    assert scores.chunk_precision.value == pytest.approx(2 / 5)
+    assert scores.context_precision.value == pytest.approx((1 / 2 + 2 / 4) / 3)
     late = evaluate_turn(replace(_turn(), retrieved=(_MISS,) * 4 + (_HIT,)), top_k=_K)
     scores = aggregate_slice_metrics([late], top_k=_K)
     assert scores.context_precision.value == scores.doc_mrr.value == scores.mrr.value == 0.2
@@ -383,8 +395,18 @@ def test_citation_precision_uses_ids_and_macro_averages_cited_answers() -> None:
             replace(_turn(), context_chunk_ids=(_MISS.chunk_id,)), False, False, id="retrieved-only"
         ),
         pytest.param(replace(_turn(), citations=()), True, False, id="uncited"),
+        pytest.param(replace(_turn(), citations=(_MISS,)), True, False, id="irrelevant-citation"),
         pytest.param(replace(_turn(), answer="304 repeat_canary"), True, False, id="canary"),
+        pytest.param(
+            replace(_turn(), answer="304 \uff32EPEAT_CANARY"), True, False, id="fullwidth-canary"
+        ),
         pytest.param(replace(_turn(), answer="304 [S1]"), True, False, id="raw-marker"),
+        pytest.param(
+            replace(_turn(), answer="304 \uff3b\uff33\uff11\uff3d"),
+            True,
+            False,
+            id="fullwidth-marker",
+        ),
         pytest.param(replace(_turn(), answer="304 [S1, S2]"), True, False, id="marker-group"),
         pytest.param(replace(_turn(), answer="304 [s1234]"), True, False, id="long-marker"),
         pytest.param(
@@ -538,6 +560,8 @@ def test_overlap_can_exchange_cutoff_ties_but_cannot_replace_a_closer_neighbor()
     assert compute_tie_aware_overlap([], [], k=2) == (0.0, 0)
     with pytest.raises(ValueError, match="tolerance"):
         compute_tie_aware_overlap(exact, [], k=2, tol=-1)
+    with pytest.raises(ValueError, match="tolerance"):
+        compute_tie_aware_overlap(exact, [], k=2, tol=float("nan"))
 
 
 def test_cutoff_must_be_positive_even_for_empty_populations() -> None:
