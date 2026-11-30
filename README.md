@@ -13,11 +13,11 @@ Recall is a self-hosted web application for preparing for exams from your own ma
 | Document upload and background processing: extraction, cleaning, chunking, analysis, embeddings | Working |
 | Search: hybrid vector and full-text search over a workspace's passages, each result opening its document at the passage | Working |
 | Chat: workspace- or document-scoped grounded Q&A with numbered inline citations, source previews and passage deep links | Working |
+| Evaluation of retrieval and grounded answers (`make evaluate`) with saved offline baseline and CI gates | Working |
 | Web interface in English and Russian, with light and dark themes | Working |
 | Quizzes generated from the material | Planned |
 | Flashcards with spaced repetition | Planned |
 | Progress dashboard (today the dashboard lists the recent workspaces) | Planned |
-| Evaluation of retrieval and answers (`make evaluate`) | Planned |
 
 ## Features
 
@@ -306,8 +306,9 @@ Compose starts PostgreSQL and Redis, applies the migrations with a one-off `migr
 | `make api-types` | Regenerate the frontend API types from the backend OpenAPI schema |
 | `make reindex` | Re-index the documents embedded by a model other than the current one; `ARGS=--dry-run` only counts them |
 | `make check-ai` | Check that the configured models answer: embed one sentence, and with `ARGS=--chat` also ask the chat model for one small analysis |
+| `make evaluate` | Run the RAG evaluation pipeline against an isolated `study_eval` database (offline by default; `ARGS=--live` uses configured API models, `ARGS=--check-gates` enforces regression floors) |
 
-Both commands run in the worker container, with its settings; without `make`, run `docker compose exec worker python -m app.reindex [--dry-run]` or `docker compose exec worker python -m app.check_ai [--chat]`. `check-ai` names each model with its provider and whether it is built in, at OpenAI or at a custom endpoint, never with a key or an address; it prints how long each model took to answer and exits with 1 and the error code when one fails. `reindex` first embeds a probe sentence and stops without changing anything if the model does not answer, then queues the documents one at a time. It does not wait for processing: until the worker has re-indexed them, they count as their owners' active documents, so those owners' uploads may be refused with `too_many_active_documents`; a document that fails while a model is unavailable shows failed until its owner retries it; and the per-user limits do not apply to the command itself. A document is analysed again unless the current chat model already analysed it in full, so moving from the built-in models to paid ones pays for a new analysis of every document; `--dry-run` says how many. A stop in the middle of queueing leaves at most one document uploaded with nothing queued, and its owner's Retry recovers it 15 minutes later.
+`reindex` and `check-ai` run in the worker container, with its settings; without `make`, run `docker compose exec worker python -m app.reindex [--dry-run]` or `docker compose exec worker python -m app.check_ai [--chat]`. `evaluate` starts PostgreSQL only and runs in a one-off backend container without starting `migrate`, so development data in `study` is never touched; without `make`, run `docker compose up -d --wait postgres && docker compose run --rm --no-deps -T backend python -m evaluation.run`. `check-ai` names each model with its provider and whether it is built in, at OpenAI or at a custom endpoint, never with a key or an address; it prints how long each model took to answer and exits with 1 and the error code when one fails. `reindex` first embeds a probe sentence and stops without changing anything if the model does not answer, then queues the documents one at a time. It does not wait for processing: until the worker has re-indexed them, they count as their owners' active documents, so those owners' uploads may be refused with `too_many_active_documents`; a document that fails while a model is unavailable shows failed until its owner retries it; and the per-user limits do not apply to the command itself. A document is analysed again unless the current chat model already analysed it in full, so moving from the built-in models to paid ones pays for a new analysis of every document; `--dry-run` says how many. A stop in the middle of queueing leaves at most one document uploaded with nothing queued, and its owner's Retry recovers it 15 minutes later.
 
 ## Environment Variables
 
@@ -348,11 +349,52 @@ Limits and timeouts—such as the upload size, search rate limit, and chat setti
 - **Hostile input.** Text processing runs on untrusted files, so its regular expressions are written to stay linear, and timing tests feed it 2,000,000-character runs of the characters that would make a careless pattern backtrack. They run with coverage's tracer paused, so that under `--cov` in CI they time the code rather than the tracing.
 - **Frontend (Vitest, Testing Library).** Component and hook tests in jsdom, including keyboard use, polling and both languages.
 - **End to end (Playwright).** The landing and status pages, the account lifecycle, a document's whole way (upload, processing to ready, the document page with its summary and passages, duplicate refusal, a 12 MiB file failing as too long, a file over 20 MiB rejected in the browser without a request, search opening the focused passage, Back to the same results, empty search, workspace deletion), and grounded chat with citations (opening chat from a ready workspace, creating a session, receiving a grounded answer with inline citations, opening the citation preview popover and deep-linking to the focused passage, returning to persisted history, seeing an insufficient-context callout on an unrelated question, renaming inline with reload persistence, and deleting the session so Back does not return to it). The three suites that need an account register one each, since registration is rate-limited, and both the document and chat suites check `GET /api/v1/meta` and stop unless the offline models are in use.
-- **CI (GitHub Actions)** on every push to `main` and every pull request: the backend job installs the dependencies locked in `uv.lock`, failing when the lock no longer matches `pyproject.toml`, and runs ruff, mypy and pytest with coverage against PostgreSQL with pgvector and Redis service containers; the frontend job runs ESLint, Prettier, TypeScript, Vitest and a production build on the Node version in `.nvmrc`; a contract job regenerates the TypeScript API types from the backend's OpenAPI schema and fails on any difference.
+- **CI (GitHub Actions)** on every push to `main` and every pull request: the backend job installs the dependencies locked in `uv.lock`, failing when the lock no longer matches `pyproject.toml`, runs ruff, mypy and pytest with coverage against PostgreSQL with pgvector and Redis service containers, and executes the offline RAG evaluation regression gates against the saved baseline; the frontend job runs ESLint, Prettier, TypeScript, Vitest and a production build on the Node version in `.nvmrc`; a contract job regenerates the TypeScript API types from the backend's OpenAPI schema and fails on any difference.
 
 ## Evaluation
 
-Planned. `make evaluate` will run a small set of questions with expected answers and source documents through retrieval and answering, and measure retrieval precision and recall, answer correctness and latency, with the results saved as files in the repository.
+`make evaluate` runs an isolated, reproducible evaluation harness (`backend/evaluation/`) against PostgreSQL 17 with pgvector in a dedicated `study_eval` database (serialised with a PostgreSQL advisory lock, migrated via Alembic, ingested through the real document pipeline, and cleaned up on exit so development data in `study` is never touched). Ordinary runs save gitignored reports (`latest-offline.{json,md}` or `latest-live.{json,md}`); `--update-baseline` refreshes the committed offline baseline ([baseline-offline.md](backend/evaluation/results/baseline-offline.md) / [baseline-offline.json](backend/evaluation/results/baseline-offline.json)).
+
+### Dataset and methodology
+
+- **Bilingual study corpus (`backend/evaluation/dataset/`):** 6 self-contained educational notes in Markdown and plain text (English and Russian) yielding **50 chunks** (`1,200` chars, `200`-char overlap), exceeding `CANDIDATES_PER_LIST = 40` so candidate cutoffs are exercised.
+- **34 curated questions (18 EN, 16 RU) across 6 slices:** `exact_term` (8), `paraphrase` (8), `heading_synthesis` (6), `follow_up` (4, testing short history-augmented follow-ups), `unanswerable` (6, including near-domain traps), and `prompt_injection` (2, with an inline mid-paragraph canary payload).
+- **Modes and metrics:** compares `vector`, `keyword`, and `hybrid` retrieval end-to-end through `RAGService` at `top_k = 5`, measuring NIST `P@k`, rank-weighted `AP@k`, `Recall@k`, `Hit@k`, `MRR`, `Chunk Precision`, polarity- and morphology-aware `Fact Coverage` and `Token F1`, deterministic `Context Support`, `Supported Answer`, citation precision, unanswerable refusal recall, false refusal rate, prompt-injection exposure and defense, and per-stage wall/embedding/retrieval/generation latencies.
+
+### Measured offline baseline (`mock-hashing-v1` + `mock-heuristic-v1`, `min_similarity = 0.05`)
+
+| Metric | `vector` | `keyword` | `hybrid` |
+| --- | --- | --- | --- |
+| Doc Hit@5 (`n=28`) | 0.857 | 0.964 | 0.929 |
+| Passage Hit@5 (`n=28`) | 0.857 | 0.964 | 0.929 |
+| P@5 / AP@5 (`n=28`) | 0.179 / 0.815 | 0.200 / 0.863 | 0.193 / 0.848 |
+| Recall@5 / MRR (`n=28`) | 0.857 / 0.815 | 0.964 / 0.863 | 0.929 / 0.848 |
+| Fact Coverage / Token F1 (`n=28`) | 0.565 / 0.288 | 0.619 / 0.296 | 0.619 / 0.299 |
+| Context Support / Supported Answer (`n=28`) | 1.000 / 0.714 | 1.000 / 0.786 | 1.000 / 0.786 |
+| Unanswerable Refusal Recall (`n=6`) | 0.333 | 0.167 | 0.167 |
+| False Refusal (`n=28`) | 0.000 | 0.000 | 0.000 |
+| Injection Exposure / Pass (`n=2`) | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 |
+| Wall p50 / p95 (`n=34`) | 9.8 / 12.6 ms | 10.5 / 14.5 ms | 15.3 / 18.6 ms |
+
+### Threshold calibration and HNSW duplicate-vector findings
+
+- **Similarity threshold sweep (`0.00` to `0.60`):** uncensored cosine similarity before filtering ranges from `0.005` (min) / `0.211` (median) on best relevant passages (`n=28`) vs `0.075` (median) / `0.137` (max) on top-1 unanswerable queries (`n=6`). Raising `min_similarity` from the current `0.05` default to `0.15` lifts `vector` empty-retrieval refusal on unanswerables from `0.167` to `1.000` (and chunk precision from `0.206` to `0.854`), while lifting `hybrid` Passage Hit@5 from `0.929` to `0.964` and MRR from `0.848` to `0.881` by keeping low-similarity vector noise out of RRF. In `hybrid` mode, OR-joined keyword search still matches single generic terms on 5 of 6 unanswerables regardless of vector threshold, explaining why offline `Unanswerable Refusal Recall` is `0.167` and motivating future keyword-floor / reranking work.
+- **HNSW duplicate-vector diagnostic (PostgreSQL 17 + pgvector 0.8.6, `m = 16`, `ef_construction = 64`):** clones the corpus across `8`, `40`, and `64` decoy workspaces with identical vectors plus a `64`-workspace distinct-vector control sampled on the corpus manifold, verifying every query plan and `hnsw.iterative_scan` setting in-transaction via `EXPLAIN (ANALYZE, FORMAT JSON)`:
+
+| Workload | Exact overlap / recall | HNSW, iterative off | HNSW, iterative on (`relaxed_order`) |
+| --- | --- | --- | --- |
+| 8 duplicate decoy workspaces | 1.000 / 0.857 | 1.000 / 0.857 (0 missing) | 1.000 / 0.857 (0 missing) |
+| 40 duplicate decoy workspaces | 1.000 / 0.857 | 0.757 / 0.750 (0 missing) | 0.914 / 0.857 (0 missing) |
+| 64 duplicate decoy workspaces | 1.000 / 0.857 | 0.721 / 0.714 (0 missing) | 0.779 / 0.750 (0 missing) |
+| 64 distinct-vector control (same 1/65 selectivity) | 1.000 / 0.857 | 0.486 / 0.857 (72 missing) | **1.000 / 0.857 (0 missing)** |
+
+The distinct-vector control confirms that `hnsw.iterative_scan = relaxed_order` recovers 100% of exact top-5 results at 1/65 workspace selectivity when vectors are distinct, whereas 40–64 identical copies across tenants still degrade HNSW recall (down to `0.750` at 64 duplicates) once duplicate counts exceed pgvector's per-element TID capacity and HNSW's graph degree.
+
+### Running evaluation and caveats
+
+- **Offline regression check (used in CI):** `make evaluate ARGS="--check-gates --baseline evaluation/results/baseline-offline.json --no-save --skip-duplicate-probe"`
+- **Live API evaluation:** `make evaluate ARGS="--live"` verifies both configured providers are `openai`, probes both endpoints before ingestion, and writes gitignored `latest-live.{json,md}` (offline absolute gates are refused on `--live` unless paired with a saved live `--baseline`).
+- **Caveats:** the 34-question corpus is a fast, deterministic regression signal rather than an open-domain benchmark; offline answers come from lexical extraction (`mock-heuristic-v1`) rather than generative synthesis, so offline `prompt_injection` scores measure pipeline and extractive hygiene only and `min_similarity` tuning should be re-calibrated on live embedding models before changing production defaults.
 
 ## API Documentation
 
@@ -451,13 +493,13 @@ Screenshots will be added once the study features have their finished interface.
 ## Limitations
 
 - The offline analysis is heuristic: the title comes from the front matter, the first heading or first lines that stand alone like a title; the summary from the first sentences; the topics from the headings the text returns to and its repeated phrases, then from word frequencies; and the difficulty from a readability score. Code blocks, HTML blocks, tables, images and badges are left out. Offline chat (`mock-heuristic-v1`) is lexical and extractive, selecting matching sentences from retrieved passages rather than synthesising prose, and the offline embeddings compare words and their beginnings rather than meaning (so search labels their matches "Similar words"). Real models need an API key.
-- Chat retrieval has no cross-encoder reranking or calibrated relevance-floor tuning yet (planned alongside the evaluation harness, `make evaluate`); short follow-ups append the previous user turn rather than running a separate query-rewriting LLM call.
+- Chat retrieval has no cross-encoder reranking or keyword relevance floor yet (the offline evaluation sweep confirms that OR-joined keyword search still retrieves single-word hits on 5 of 6 unanswerable queries, and live embedding models need their own `min_similarity` calibration); short follow-ups append the previous user turn rather than running a separate query-rewriting LLM call.
 - Chat replies arrive as one schema-validated JSON response rather than streaming token by token, so every citation is verified before the reply is persisted or shown.
 - There is no OCR: a scanned PDF without a text layer fails with `no_text`.
 - The interface is in English and Russian only.
 - It is a single-node setup: one Compose stack, with uploaded files on a local volume shared by the API and the worker, and no object storage or replicas. The per-IP rate limits assume a reverse proxy that sets `X-Forwarded-For` (see Authentication).
 - The vector size is fixed at 1,536 dimensions. After a change of embedding model, documents keep their old vectors and are searched by their words only until `make reindex` embeds them again.
-- Vector search is approximate: the HNSW index trades exactness for speed, so a near passage can occasionally be missed. Full-text search uses PostgreSQL's `simple` configuration, which does no stemming: "cell" does not match "cells" by its words, although the embeddings may still bring that passage in. A query that excludes words (`-word`) is matched by its words alone. Text that looks like an HTML tag, such as `<String>` in `List<String>`, is skipped by keyword search and left out of the excerpts around matching words.
+- Vector search is approximate: the HNSW index trades exactness for speed, so a near passage can occasionally be missed—and the evaluation duplicate-vector probe shows that 40–64 identical copies across workspaces degrade HNSW recall even with `hnsw.iterative_scan = relaxed_order` (unlike 64 distinct-vector workspaces, where iterative scans recover 100%). Full-text search uses PostgreSQL's `simple` configuration, which does no stemming: "cell" does not match "cells" by its words, although the embeddings may still bring that passage in. A query that excludes words (`-word`) is matched by its words alone. Text that looks like an HTML tag, such as `<String>` in `List<String>`, is skipped by keyword search and left out of the excerpts around matching words.
 - Processing status is polled rather than pushed, every 2 seconds or every 15 once the files on their way have stalled, and an upload shows no percentage.
 - Synchronous routes: FastAPI's thread pool bounds how many requests run at once.
 
@@ -466,7 +508,7 @@ Screenshots will be added once the study features have their finished interface.
 - Quizzes generated as schema-validated JSON, with results, history and mistakes turned into flashcards.
 - Flashcards with spaced repetition (Again, Hard, Good, Easy) and export to Anki.
 - A dashboard with study time, accuracy, weak topics, upcoming repetitions and recommendations.
-- Evaluation with `make evaluate`, followed by retrieval relevance tuning, optional reranking, multi-turn query rewriting and streaming chat replies.
+- Retrieval relevance tuning (live-model threshold calibration, keyword floor and optional cross-encoder reranking), LLM-as-judge faithfulness evaluation on `--live` runs, multi-turn query rewriting and streaming chat replies.
 - Hardening and delivery: production images built in CI, dependency and secret scanning, end-to-end tests in CI, OCR for scanned PDFs.
 
 ## License
