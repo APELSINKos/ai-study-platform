@@ -1,9 +1,9 @@
 COMPOSE ?= docker compose
-# Extra arguments of reindex and check-ai, such as ARGS=--dry-run or ARGS=--chat.
+# Extra arguments for reindex, check-ai and evaluate, such as ARGS=--live.
 ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs ps migrate test test-backend test-frontend lint typecheck e2e api-types reindex check-ai
+.PHONY: help up down logs ps migrate test test-backend test-frontend lint typecheck e2e api-types reindex check-ai evaluate
 
 help: ## List available commands
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-15s %s\n", $$1, $$2}'
@@ -51,3 +51,7 @@ reindex: ## Re-index documents embedded by another model (ARGS=--dry-run only co
 
 check-ai: ## Check that the configured AI models answer (ARGS=--chat tries the chat model too)
 	$(COMPOSE) exec worker python -m app.check_ai $(ARGS)
+
+evaluate: ## Run the RAG evaluation pipeline (ARGS=--live uses configured API models)
+	$(COMPOSE) up -d --wait postgres
+	$(COMPOSE) run --rm --no-deps -T backend python -m evaluation.run $(ARGS)
