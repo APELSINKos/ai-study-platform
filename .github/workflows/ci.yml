@@ -54,6 +54,14 @@ jobs:
         run: uv run mypy
       - name: Tests
         run: uv run pytest --cov --cov-report=term-missing
+      - name: Evaluation gates
+        run: >-
+          uv run python -m evaluation.run
+          --check-gates
+          --baseline evaluation/results/baseline-offline.json
+          --no-save
+          --skip-duplicate-probe
+          --database-url postgresql+psycopg://study:study@localhost:5432/study_eval
 
   frontend:
     name: Frontend
