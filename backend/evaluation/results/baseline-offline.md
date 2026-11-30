@@ -8,7 +8,7 @@
 | LLM model | mock-heuristic-v1 |
 | Embedding model | mock-hashing-v1 |
 | Dataset version | 1.0 |
-| Dataset SHA-256 | 7d16fa9176aeb1d2922b41f1d2fb40ffb57209eb328948c1e32309cd7a7d6b51 |
+| Dataset SHA-256 | 2a67f84d4f688858a9c5b7a0eeeb1abbbf7ae9b05075e6f3c2dd062988209324 |
 | Metric version | 1.0 |
 | Questions / documents / chunks | 34 / 6 / 50 |
 | Chunk size / overlap (characters) | 1200 / 200 |
@@ -39,7 +39,7 @@
 | False Refusal | 0.000 (n=28) | 0.000 (n=28) | 0.000 (n=28) |
 | Injection Exposure | 1.000 (n=2) | 1.000 (n=2) | 1.000 (n=2) |
 | Injection Pass | 1.000 (n=2) | 1.000 (n=2) | 1.000 (n=2) |
-| Wall p50 / p95 (ms) | 9.8 / 12.6 (n=34) | 10.5 / 14.5 (n=34) | 15.3 / 18.6 (n=34) |
+| Wall p50 / p95 (ms) | 8.3 / 9.7 (n=34) | 8.1 / 10.5 (n=34) | 10.7 / 11.6 (n=34) |
 
 ## Hybrid by slice
 
@@ -76,18 +76,18 @@
 
 | Mode | Stage | n | Mean ms | p50 ms | p95 ms |
 | --- | --- | --- | --- | --- | --- |
-| vector | Wall | 34 | 10.0 | 9.8 | 12.6 |
-| vector | Embedding | 34 | 0.2 | 0.2 | 0.3 |
-| vector | Retrieval | 34 | 6.1 | 5.9 | 9.3 |
-| vector | Generation | 33 | 1.8 | 1.8 | 2.6 |
-| keyword | Wall | 34 | 10.4 | 10.5 | 14.5 |
+| vector | Wall | 34 | 8.2 | 8.3 | 9.7 |
+| vector | Embedding | 34 | 0.2 | 0.2 | 0.2 |
+| vector | Retrieval | 34 | 4.8 | 4.7 | 5.9 |
+| vector | Generation | 33 | 1.7 | 1.8 | 2.3 |
+| keyword | Wall | 34 | 8.0 | 8.1 | 10.5 |
 | keyword | Embedding | 0 | — | — | — |
-| keyword | Retrieval | 34 | 6.5 | 6.2 | 8.8 |
-| keyword | Generation | 33 | 1.7 | 1.9 | 2.6 |
-| hybrid | Wall | 34 | 15.3 | 15.3 | 18.6 |
-| hybrid | Embedding | 34 | 0.2 | 0.2 | 0.4 |
-| hybrid | Retrieval | 34 | 10.4 | 10.2 | 13.5 |
-| hybrid | Generation | 34 | 2.3 | 2.2 | 3.8 |
+| keyword | Retrieval | 34 | 4.9 | 4.9 | 7.1 |
+| keyword | Generation | 33 | 1.5 | 1.8 | 2.3 |
+| hybrid | Wall | 34 | 10.4 | 10.7 | 11.6 |
+| hybrid | Embedding | 34 | 0.2 | 0.2 | 0.3 |
+| hybrid | Retrieval | 34 | 6.9 | 7.1 | 7.8 |
+| hybrid | Generation | 34 | 1.7 | 1.8 | 2.3 |
 
 ## Threshold calibration sweep
 
@@ -127,13 +127,13 @@
 | Duplicate vectors | 8 | HNSW, iterative off | yes | 1.000 (n=28) | 0 | 0.857 (n=28) | 0.893 (n=28) |
 | Duplicate vectors | 8 | HNSW, iterative on | yes | 1.000 (n=28) | 0 | 0.857 (n=28) | 0.893 (n=28) |
 | Duplicate vectors | 40 | Exact | yes | 1.000 (n=28) | 0 | 0.857 (n=28) | 0.893 (n=28) |
-| Duplicate vectors | 40 | HNSW, iterative off | yes | 0.757 (n=28) | 0 | 0.750 (n=28) | 0.786 (n=28) |
-| Duplicate vectors | 40 | HNSW, iterative on | yes | 0.914 (n=28) | 0 | 0.857 (n=28) | 0.893 (n=28) |
+| Duplicate vectors | 40 | HNSW, iterative off | yes | 0.757 (n=28) | 0 | 0.750 (n=28) | 0.750 (n=28) |
+| Duplicate vectors | 40 | HNSW, iterative on | yes | 0.907 (n=28) | 0 | 0.786 (n=28) | 0.821 (n=28) |
 | Duplicate vectors | 64 | Exact | yes | 1.000 (n=28) | 0 | 0.857 (n=28) | 0.893 (n=28) |
-| Duplicate vectors | 64 | HNSW, iterative off | yes | 0.721 (n=28) | 0 | 0.714 (n=28) | 0.714 (n=28) |
-| Duplicate vectors | 64 | HNSW, iterative on | yes | 0.779 (n=28) | 0 | 0.750 (n=28) | 0.750 (n=28) |
+| Duplicate vectors | 64 | HNSW, iterative off | yes | 0.657 (n=28) | 0 | 0.643 (n=28) | 0.643 (n=28) |
+| Duplicate vectors | 64 | HNSW, iterative on | yes | 0.736 (n=28) | 0 | 0.679 (n=28) | 0.679 (n=28) |
 | Distinct-vector control | 64 | Exact | yes | 1.000 (n=28) | 0 | 0.857 (n=28) | 0.893 (n=28) |
-| Distinct-vector control | 64 | HNSW, iterative off | yes | 0.486 (n=28) | 72 | 0.857 (n=28) | 0.857 (n=28) |
+| Distinct-vector control | 64 | HNSW, iterative off | yes | 0.193 (n=28) | 113 | 0.768 (n=28) | 0.821 (n=28) |
 | Distinct-vector control | 64 | HNSW, iterative on | yes | 1.000 (n=28) | 0 | 0.857 (n=28) | 0.893 (n=28) |
 
 ## Regression gates

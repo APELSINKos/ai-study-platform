@@ -374,7 +374,7 @@ Limits and timeouts—such as the upload size, search rate limit, and chat setti
 | Unanswerable Refusal Recall (`n=6`) | 0.333 | 0.167 | 0.167 |
 | False Refusal (`n=28`) | 0.000 | 0.000 | 0.000 |
 | Injection Exposure / Pass (`n=2`) | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 |
-| Wall p50 / p95 (`n=34`) | 9.8 / 12.6 ms | 10.5 / 14.5 ms | 15.3 / 18.6 ms |
+| Wall p50 / p95 (`n=34`) | 8.3 / 9.7 ms | 8.1 / 10.5 ms | 10.7 / 11.6 ms |
 
 ### Threshold calibration and HNSW duplicate-vector findings
 
@@ -384,11 +384,11 @@ Limits and timeouts—such as the upload size, search rate limit, and chat setti
 | Workload | Exact overlap / recall | HNSW, iterative off | HNSW, iterative on (`relaxed_order`) |
 | --- | --- | --- | --- |
 | 8 duplicate decoy workspaces | 1.000 / 0.857 | 1.000 / 0.857 (0 missing) | 1.000 / 0.857 (0 missing) |
-| 40 duplicate decoy workspaces | 1.000 / 0.857 | 0.757 / 0.750 (0 missing) | 0.914 / 0.857 (0 missing) |
-| 64 duplicate decoy workspaces | 1.000 / 0.857 | 0.721 / 0.714 (0 missing) | 0.779 / 0.750 (0 missing) |
-| 64 distinct-vector control (same 1/65 selectivity) | 1.000 / 0.857 | 0.486 / 0.857 (72 missing) | **1.000 / 0.857 (0 missing)** |
+| 40 duplicate decoy workspaces | 1.000 / 0.857 | 0.757 / 0.750 (0 missing) | 0.907 / 0.786 (0 missing) |
+| 64 duplicate decoy workspaces | 1.000 / 0.857 | 0.657 / 0.643 (0 missing) | 0.736 / 0.679 (0 missing) |
+| 64 distinct-vector control (same 1/65 selectivity) | 1.000 / 0.857 | 0.193 / 0.768 (113 missing) | **1.000 / 0.857 (0 missing)** |
 
-The distinct-vector control confirms that `hnsw.iterative_scan = relaxed_order` recovers 100% of exact top-5 results at 1/65 workspace selectivity when vectors are distinct, whereas 40–64 identical copies across tenants still degrade HNSW recall (down to `0.750` at 64 duplicates) once duplicate counts exceed pgvector's per-element TID capacity and HNSW's graph degree.
+The distinct-vector control confirms that `hnsw.iterative_scan = relaxed_order` recovers 100% of exact top-5 results at 1/65 workspace selectivity when vectors are distinct (vs `0.193` overlap and 113 missing rows without iterative scan), whereas 40–64 identical copies across tenants still degrade HNSW recall (down to `0.679` at 64 duplicates) once duplicate counts exceed pgvector's per-element TID capacity and HNSW's graph degree.
 
 ### Running evaluation and caveats
 
