@@ -36,6 +36,19 @@ class ChatInfo(BaseModel):
     )
 
 
+class QuizInfo(BaseModel):
+    min_questions: int = Field(description="The fewest questions a quiz can request.")
+    max_questions: int = Field(description="The most questions a quiz can request.")
+    default_questions: int = Field(description="The default number of questions in a new quiz.")
+    max_scope_documents: int = Field(description="The most documents a quiz can be narrowed to.")
+    max_topic_chars: int = Field(
+        description="The longest quiz topic accepted, not counting surrounding spaces."
+    )
+    max_title_chars: int = Field(
+        description="The longest quiz title accepted, not counting surrounding spaces."
+    )
+
+
 class MetaOut(BaseModel):
     max_upload_bytes: int = Field(description="The largest file that can be uploaded.")
     allowed_extensions: list[str] = Field(
@@ -50,3 +63,4 @@ class MetaOut(BaseModel):
     ai: AiInfo
     search: SearchInfo
     chat: ChatInfo
+    quiz: QuizInfo

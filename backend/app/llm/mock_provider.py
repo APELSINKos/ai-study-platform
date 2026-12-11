@@ -40,9 +40,27 @@ from app.llm.base import (
     ChatRequest,
     ChatResult,
     Difficulty,
+    ProviderRequestError,
+    QuizContextPassage,
+    QuizRequest,
+    QuizResult,
 )
-from app.llm.schemas import TOPIC_MAX_LENGTH, ChatAnswer, DocumentAnalysis
-from app.models.document import TITLE_MAX_LENGTH
+from app.llm.schemas import (
+    TOPIC_MAX_LENGTH,
+    ChatAnswer,
+    DocumentAnalysis,
+    QuizGenerationPayload,
+    QuizQuestionPayload,
+    _tidy,
+)
+from app.models.document import DIFFICULTIES, TITLE_MAX_LENGTH
+from app.models.quiz import MIN_QUIZ_QUESTIONS, QUIZ_TOPIC_MAX_LENGTH
+from app.models.quiz_question import (
+    QUIZ_EXPLANATION_MAX_LENGTH,
+    QUIZ_OPTION_MAX_LENGTH,
+    QUIZ_OPTIONS_COUNT,
+    QUIZ_QUESTION_MAX_LENGTH,
+)
 
 MOCK_EMBEDDING_MODEL: Final = "mock-hashing-v1"
 MOCK_ANALYSIS_MODEL: Final = "mock-heuristic-v1"
@@ -97,6 +115,20 @@ _CHAT_INSUFFICIENT_EN: Final = (
 _CHAT_INSUFFICIENT_RU: Final = (
     "В загруженных материалах недостаточно информации, чтобы ответить на этот вопрос."
 )
+_QUIZ_MAX_UNITS_PER_SOURCE: Final = 40
+_QUIZ_MAX_UNITS_TOTAL: Final = 120
+_QUIZ_TOPIC_SAMPLE_CHARS: Final = 12_000
+_QUIZ_CLUE_MAX_CHARS: Final = 70
+_QUIZ_SNIPPET_MAX_CHARS: Final = 160
+_QUIZ_REFERENCE_MAX_CHARS: Final = 60
+_QUIZ_SHORT_TOPIC_MAX_CHARS: Final = 50
+_QUIZ_KEY_WORD_MIN_CHARS: Final = 3
+_QUIZ_STEM_COUNT: Final = 4
+_QUIZ_INDEX_STEP: Final = 3
+_QUIZ_DEFAULT_TOPIC_EN: Final = "Study material"
+_QUIZ_DEFAULT_TOPIC_RU: Final = "Учебный материал"
+_QUIZ_FALLBACK_FACT_EN: Final = "The selected study material covers the core topic."
+_QUIZ_FALLBACK_FACT_RU: Final = "Выбранный учебный материал раскрывает основную тему."
 # French articles and pronouns elided before a vowel: "l'algèbre", "d'une", "qu'il".
 _ELIDED_WORDS: Final = frozenset(
     {"c", "d", "j", "l", "m", "n", "s", "t", "qu", "jusqu", "lorsqu", "puisqu"}
@@ -231,6 +263,15 @@ class MockLLMProvider:
         answer = _answer_chat(request)
         return ChatResult(
             answer=answer, model=MOCK_ANALYSIS_MODEL, prompt_tokens=0, completion_tokens=0
+        )
+
+    def generate_quiz(
+        self, request: QuizRequest, *, timeout_budget_seconds: float | None = None
+    ) -> QuizResult:
+        _ = timeout_budget_seconds
+        quiz = _generate_mock_quiz(request)
+        return QuizResult(
+            quiz=quiz, model=MOCK_ANALYSIS_MODEL, prompt_tokens=0, completion_tokens=0
         )
 
 
@@ -1113,3 +1154,348 @@ def _render_chat_answer(picked: Sequence[_CandidateSentence]) -> ChatAnswer:
         citations=source_order,
         insufficient_context=False,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _QuizFactUnit:
+    text: str
+    topic: str
+    reference: str
+
+
+def _generate_mock_quiz(request: QuizRequest) -> QuizGenerationPayload:
+    """Build deterministic grounded multiple-choice questions from workspace passages."""
+    if request.question_count < MIN_QUIZ_QUESTIONS:
+        raise ValueError(f"question_count must be at least {MIN_QUIZ_QUESTIONS}")
+    if not request.sources:
+        raise ProviderRequestError(
+            "No sources provided for quiz generation.", code="ai_invalid_output"
+        )
+
+    is_russian = _quiz_is_russian(request)
+    units = _extract_quiz_units(request, is_russian=is_russian)
+    base_offset = sum(len(unit.text) for unit in units) % QUIZ_OPTIONS_COUNT
+    seen_questions: set[str] = set()
+    questions: list[QuizQuestionPayload] = []
+    for index in range(request.question_count):
+        unit = units[index % len(units)]
+        cycle = index // len(units)
+        question_text = _build_quiz_question(
+            unit,
+            index=index,
+            cycle=cycle,
+            is_russian=is_russian,
+            seen_questions=seen_questions,
+        )
+        seen_questions.add(question_text.casefold())
+        options, correct_answer = _build_quiz_options(
+            unit,
+            units=units,
+            index=index,
+            base_offset=base_offset,
+            is_russian=is_russian,
+        )
+        explanation_prefix = "Подтверждается материалом" if is_russian else "Supported by"
+        explanation = shorten(
+            _tidy(f"{explanation_prefix} {unit.reference}: {unit.text}"),
+            QUIZ_EXPLANATION_MAX_LENGTH,
+        )
+        difficulty: Difficulty = (
+            DIFFICULTIES[index % len(DIFFICULTIES)]
+            if request.difficulty == "mixed"
+            else request.difficulty
+        )
+        questions.append(
+            QuizQuestionPayload(
+                question=question_text,
+                options=options,
+                correct_answer=correct_answer,
+                explanation=explanation,
+                topic=unit.topic,
+                difficulty=difficulty,
+            )
+        )
+    return QuizGenerationPayload(questions=questions)
+
+
+def _quiz_is_russian(request: QuizRequest) -> bool:
+    for source in request.sources:
+        if has_cyrillic(source.content):
+            return True
+    for source in request.sources:
+        if has_cyrillic(source.heading or "") or has_cyrillic(source.document_title):
+            return True
+    return has_cyrillic(request.topic or "")
+
+
+def _source_topic_and_reference(
+    source: QuizContextPassage,
+    *,
+    request_topic: str | None,
+    fallback_topic: str,
+    is_russian: bool,
+) -> tuple[str, str]:
+    title = shorten(_tidy(source.document_title), _QUIZ_REFERENCE_MAX_CHARS) or (
+        _QUIZ_DEFAULT_TOPIC_RU if is_russian else _QUIZ_DEFAULT_TOPIC_EN
+    )
+    heading_tail = ""
+    if source.heading:
+        parts = [part.strip() for part in source.heading.split(HEADING_SEPARATOR) if part.strip()]
+        if parts:
+            heading_tail = shorten(_tidy(parts[-1]), QUIZ_TOPIC_MAX_LENGTH)
+    reference = (
+        f"{title} ({shorten(heading_tail, _QUIZ_REFERENCE_MAX_CHARS)})" if heading_tail else title
+    )
+    raw_topic = heading_tail or request_topic or fallback_topic
+    topic = shorten(_tidy(raw_topic), QUIZ_TOPIC_MAX_LENGTH) or (
+        _QUIZ_DEFAULT_TOPIC_RU if is_russian else _QUIZ_DEFAULT_TOPIC_EN
+    )
+    return topic, reference
+
+
+def _extract_quiz_units(request: QuizRequest, *, is_russian: bool) -> list[_QuizFactUnit]:
+    request_topic = _tidy(request.topic) if request.topic else None
+    fallback_topic = _extract_quiz_fallback_topic(request, is_russian=is_russian)
+    units: list[_QuizFactUnit] = []
+    question_fallbacks: list[_QuizFactUnit] = []
+    seen_texts: set[str] = set()
+
+    for source in request.sources:
+        topic, reference = _source_topic_and_reference(
+            source,
+            request_topic=request_topic,
+            fallback_topic=fallback_topic,
+            is_russian=is_russian,
+        )
+        added = _collect_sentence_units(
+            source,
+            topic=topic,
+            reference=reference,
+            units=units,
+            question_fallbacks=question_fallbacks,
+            seen_texts=seen_texts,
+        )
+        if added and len(units) >= _QUIZ_MAX_UNITS_TOTAL:
+            break
+
+    if len(units) < request.question_count:
+        remaining = _QUIZ_MAX_UNITS_TOTAL - len(units)
+        units.extend(question_fallbacks[:remaining])
+
+    if len(units) < request.question_count:
+        _collect_fallback_line_units(
+            request,
+            request_topic=request_topic,
+            fallback_topic=fallback_topic,
+            is_russian=is_russian,
+            units=units,
+            seen_texts=seen_texts,
+        )
+
+    if not units:
+        topic, reference = _source_topic_and_reference(
+            request.sources[0],
+            request_topic=request_topic,
+            fallback_topic=fallback_topic,
+            is_russian=is_russian,
+        )
+        fact = _QUIZ_FALLBACK_FACT_RU if is_russian else _QUIZ_FALLBACK_FACT_EN
+        units.append(_QuizFactUnit(text=fact, topic=topic, reference=reference))
+    return units
+
+
+def _extract_quiz_fallback_topic(request: QuizRequest, *, is_russian: bool) -> str:
+    sample_headings: list[str] = []
+    sample_paragraphs: list[str] = []
+    sampled_chars = 0
+    for source in request.sources:
+        if source.heading:
+            sample_headings.append(source.heading)
+        if sampled_chars < _QUIZ_TOPIC_SAMPLE_CHARS:
+            excerpt = source.content[: _QUIZ_TOPIC_SAMPLE_CHARS - sampled_chars]
+            sample_paragraphs.append(excerpt)
+            sampled_chars += len(excerpt)
+    extracted = _topics(sample_headings, sample_paragraphs)
+    if extracted:
+        return extracted[0]
+    return _QUIZ_DEFAULT_TOPIC_RU if is_russian else _QUIZ_DEFAULT_TOPIC_EN
+
+
+def _add_quiz_unit(
+    target: list[_QuizFactUnit],
+    text: str,
+    topic: str,
+    reference: str,
+    seen_texts: set[str],
+) -> bool:
+    cleaned = _tidy(text)
+    if not cleaned or _ALNUM_RE.search(cleaned) is None:
+        return False
+    key = _fold(cleaned)
+    if key in seen_texts:
+        return False
+    seen_texts.add(key)
+    target.append(_QuizFactUnit(text=cleaned, topic=topic, reference=reference))
+    return True
+
+
+def _collect_sentence_units(  # noqa: PLR0913 -- explicit accumulators keep extraction linear
+    source: QuizContextPassage,
+    *,
+    topic: str,
+    reference: str,
+    units: list[_QuizFactUnit],
+    question_fallbacks: list[_QuizFactUnit],
+    seen_texts: set[str],
+) -> int:
+    added = 0
+    for sentence in _source_sentences(source.content, heading=source.heading):
+        if sentence.endswith("?"):
+            _add_quiz_unit(question_fallbacks, sentence, topic, reference, seen_texts)
+            continue
+        if _add_quiz_unit(units, sentence, topic, reference, seen_texts):
+            added += 1
+            if added >= _QUIZ_MAX_UNITS_PER_SOURCE or len(units) >= _QUIZ_MAX_UNITS_TOTAL:
+                break
+    return added
+
+
+def _collect_fallback_line_units(  # noqa: PLR0913 -- explicit accumulators keep fallback linear
+    request: QuizRequest,
+    *,
+    request_topic: str | None,
+    fallback_topic: str,
+    is_russian: bool,
+    units: list[_QuizFactUnit],
+    seen_texts: set[str],
+) -> None:
+    # Only scan raw lines from sources that yielded no prose sentences, then headings/titles.
+    for source in request.sources:
+        topic, reference = _source_topic_and_reference(
+            source,
+            request_topic=request_topic,
+            fallback_topic=fallback_topic,
+            is_russian=is_russian,
+        )
+        if not _source_sentences(source.content, heading=source.heading):
+            for raw_line in source.content.splitlines():
+                stripped = raw_line.strip()
+                if not stripped or _is_code_fence(stripped):
+                    continue
+                plain = _plain(stripped.lstrip("#").strip()) or stripped
+                if (
+                    _add_quiz_unit(units, plain, topic, reference, seen_texts)
+                    and len(units) >= _QUIZ_MAX_UNITS_TOTAL
+                ):
+                    return
+        if source.heading:
+            _add_quiz_unit(units, source.heading, topic, reference, seen_texts)
+        _add_quiz_unit(units, source.document_title, topic, reference, seen_texts)
+        if len(units) >= _QUIZ_MAX_UNITS_TOTAL:
+            return
+
+
+def _key_word(text: str, fallback: str) -> str:
+    for match in word_matches(_composed(text)):
+        word = match.group()
+        if (
+            len(word) >= _QUIZ_KEY_WORD_MIN_CHARS
+            and len(word) <= TOKEN_MAX_CHARS
+            and _fold(word) not in _STOPWORDS
+        ):
+            return word
+    return fallback
+
+
+def _build_quiz_question(
+    unit: _QuizFactUnit,
+    *,
+    index: int,
+    cycle: int,
+    is_russian: bool,
+    seen_questions: set[str],
+) -> str:
+    clue = shorten(unit.text, _QUIZ_CLUE_MAX_CHARS)
+    stem = index % _QUIZ_STEM_COUNT
+    if is_russian:
+        templates = (
+            f"Что утверждается в {unit.reference} относительно тезиса «{clue}»?",
+            f"Какое утверждение по теме «{unit.topic}» подтверждается источником "
+            f"{unit.reference} («{clue}»)?",
+            f"Какой вариант точнее всего соответствует положению из {unit.reference}: «{clue}»?",
+            f"Какое из положений в {unit.reference} верно описывает «{clue}»?",
+        )
+        prefix = f"Контрольный вопрос {index + 1}: "
+    else:
+        templates = (
+            f'What does {unit.reference} state regarding "{clue}"?',
+            f"Which statement about {unit.topic} is supported by {unit.reference} ({clue})?",
+            f'According to {unit.reference}, which point best matches "{clue}"?',
+            f'Which option accurately reflects {unit.reference} on "{clue}"?',
+        )
+        prefix = f"Review check {index + 1}: "
+    candidate = shorten(_tidy(templates[stem]), QUIZ_QUESTION_MAX_LENGTH)
+    if cycle > 0 or candidate.casefold() in seen_questions:
+        candidate = shorten(_tidy(f"{prefix}{templates[stem]}"), QUIZ_QUESTION_MAX_LENGTH)
+    return candidate
+
+
+def _build_quiz_options(
+    unit: _QuizFactUnit,
+    *,
+    units: Sequence[_QuizFactUnit],
+    index: int,
+    base_offset: int,
+    is_russian: bool,
+) -> tuple[list[str], int]:
+    correct_text = shorten(unit.text, QUIZ_OPTION_MAX_LENGTH)
+    seen = {correct_text.casefold()}
+    distractors: list[str] = []
+
+    def _try_add(candidate: str) -> None:
+        if len(distractors) == QUIZ_OPTIONS_COUNT - 1:
+            return
+        option = shorten(_tidy(candidate), QUIZ_OPTION_MAX_LENGTH)
+        if option and option.casefold() not in seen:
+            seen.add(option.casefold())
+            distractors.append(option)
+
+    for offset in range(1, len(units)):
+        other = units[(index + offset) % len(units)]
+        _try_add(other.text)
+        if len(distractors) == QUIZ_OPTIONS_COUNT - 1:
+            break
+
+    if len(distractors) < QUIZ_OPTIONS_COUNT - 1:
+        snippet = shorten(unit.text, _QUIZ_SNIPPET_MAX_CHARS)
+        topic_short = shorten(unit.topic, _QUIZ_SHORT_TOPIC_MAX_CHARS)
+        key_word = _key_word(unit.text, topic_short)
+        if is_russian:
+            controlled = (
+                f"Источник {unit.reference} утверждает обратное: {snippet}",
+                f"Согласно {unit.reference}, «{key_word}» никак не влияет на этот процесс.",
+                f"Это правило действует только за пределами темы «{topic_short}».",
+                f"В материалах {unit.reference} нет подтверждения этому тезису о «{key_word}».",
+                f"Неверный вариант ({index + 1}): {snippet}",
+            )
+        else:
+            controlled = (
+                f"The passage in {unit.reference} states the opposite: {snippet}",
+                f"According to {unit.reference}, {key_word} has no effect in this context.",
+                f"This condition applies only outside {topic_short} and never inside it.",
+                f"None of the passages in {unit.reference} support this claim about {key_word}.",
+                f"Incorrect alternative ({index + 1}): {snippet}",
+            )
+        for item in controlled:
+            _try_add(item)
+
+    correct_answer = (base_offset + index * _QUIZ_INDEX_STEP) % QUIZ_OPTIONS_COUNT
+    options: list[str] = []
+    distractor_pos = 0
+    for slot in range(QUIZ_OPTIONS_COUNT):
+        if slot == correct_answer:
+            options.append(correct_text)
+        else:
+            options.append(distractors[distractor_pos])
+            distractor_pos += 1
+    return options, correct_answer

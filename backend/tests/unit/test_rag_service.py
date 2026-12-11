@@ -15,6 +15,8 @@ from app.llm.base import (
     ChatResult,
     ProviderRequestError,
     ProviderUnavailableError,
+    QuizRequest,
+    QuizResult,
 )
 from app.llm.schemas import ChatAnswer
 from app.rag.citations import INSUFFICIENT_CONTEXT_FALLBACK
@@ -215,6 +217,11 @@ class _FakeLLM:
         if self.error is not None:
             raise self.error
         return self.result
+
+    def generate_quiz(
+        self, request: QuizRequest, *, timeout_budget_seconds: float | None = None
+    ) -> QuizResult:
+        raise NotImplementedError
 
 
 def _hit(chunk_id: uuid.UUID = _CHUNK_ID_1, document_id: uuid.UUID = _DOC_ID_1) -> ChunkHit:

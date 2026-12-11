@@ -17,7 +17,14 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError
 from app.db.session import get_engine
-from app.llm.base import AnalysisRequest, AnalysisResult, ChatRequest, ChatResult
+from app.llm.base import (
+    AnalysisRequest,
+    AnalysisResult,
+    ChatRequest,
+    ChatResult,
+    QuizRequest,
+    QuizResult,
+)
 from app.llm.mock_provider import (
     MOCK_ANALYSIS_MODEL,
     MOCK_EMBEDDING_MODEL,
@@ -81,6 +88,11 @@ class _HookedLLM:
         if self.on_call is not None:
             self.on_call(request)
         return self._builtin.answer_question(request, timeout_budget_seconds=timeout_budget_seconds)
+
+    def generate_quiz(
+        self, request: QuizRequest, *, timeout_budget_seconds: float | None = None
+    ) -> QuizResult:
+        return self._builtin.generate_quiz(request, timeout_budget_seconds=timeout_budget_seconds)
 
 
 def _seed_single_connection_chat(

@@ -9,6 +9,13 @@ from pydantic import SecretStr
 from app.core.config import MIB, Settings
 from app.main import create_app
 from app.models.chat_session import MAX_SCOPE_DOCUMENTS
+from app.models.quiz import (
+    DEFAULT_QUIZ_QUESTIONS,
+    MAX_QUIZ_QUESTIONS,
+    MIN_QUIZ_QUESTIONS,
+    QUIZ_TITLE_MAX_LENGTH,
+    QUIZ_TOPIC_MAX_LENGTH,
+)
 from app.schemas.chat import CHAT_MESSAGE_MAX_CHARS, MAX_MESSAGES_PER_SESSION
 from app.schemas.search import QUERY_MAX_CHARS
 
@@ -58,6 +65,14 @@ def test_meta_needs_no_sign_in_and_describes_the_upload_rules(
             "max_scope_documents": MAX_SCOPE_DOCUMENTS,
             "max_messages_per_session": MAX_MESSAGES_PER_SESSION,
         },
+        "quiz": {
+            "min_questions": MIN_QUIZ_QUESTIONS,
+            "max_questions": MAX_QUIZ_QUESTIONS,
+            "default_questions": DEFAULT_QUIZ_QUESTIONS,
+            "max_scope_documents": MAX_SCOPE_DOCUMENTS,
+            "max_topic_chars": QUIZ_TOPIC_MAX_LENGTH,
+            "max_title_chars": QUIZ_TITLE_MAX_LENGTH,
+        },
     }
 
 
@@ -87,6 +102,27 @@ def test_meta_gives_the_chat_limits_that_the_chat_routes_accept(client: TestClie
         "max_message_chars": message_content["maxLength"],
         "max_scope_documents": scope_array["maxItems"],
         "max_messages_per_session": MAX_MESSAGES_PER_SESSION,
+    }
+
+
+def test_meta_gives_the_quiz_limits_that_the_quiz_routes_accept(client: TestClient) -> None:
+    quiz = client.get(_META_PATH).json()["quiz"]
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+
+    props = schemas["QuizCreateRequest"]["properties"]
+    question_count = props["question_count"]
+    topic_str = next(option for option in props["topic"]["anyOf"] if option.get("type") == "string")
+    title_str = next(option for option in props["title"]["anyOf"] if option.get("type") == "string")
+    scope_array = next(
+        option for option in props["document_ids"]["anyOf"] if option.get("type") == "array"
+    )
+    assert quiz == {
+        "min_questions": question_count.get("minimum", question_count.get("ge")),
+        "max_questions": question_count.get("maximum", question_count.get("le")),
+        "default_questions": question_count["default"],
+        "max_scope_documents": scope_array["maxItems"],
+        "max_topic_chars": topic_str["maxLength"],
+        "max_title_chars": title_str["maxLength"],
     }
 
 
@@ -234,3 +270,15 @@ def test_openapi_documents_meta_as_a_public_route(client: TestClient) -> None:
         "max_messages_per_session",
     }
     assert all(prop["description"] for prop in chat["properties"].values())
+    assert meta["properties"]["quiz"]["$ref"] == "#/components/schemas/QuizInfo"
+    quiz = schemas["QuizInfo"]
+    assert set(quiz["required"]) == set(quiz["properties"])
+    assert set(quiz["properties"]) == {
+        "min_questions",
+        "max_questions",
+        "default_questions",
+        "max_scope_documents",
+        "max_topic_chars",
+        "max_title_chars",
+    }
+    assert all(prop["description"] for prop in quiz["properties"].values())

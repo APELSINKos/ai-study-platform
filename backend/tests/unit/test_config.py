@@ -213,6 +213,34 @@ def test_chat_limits_must_be_positive(
         Settings()
 
 
+def test_quiz_settings_default_to_the_documented_limits() -> None:
+    settings = Settings()
+
+    assert settings.quizzes_per_hour == 30
+    assert settings.quiz_llm_timeout_seconds == 22.0
+    assert settings.quiz_embedding_timeout_seconds == 5.0
+    assert settings.quiz_max_output_tokens == 2500
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        "QUIZZES_PER_HOUR",
+        "QUIZ_LLM_TIMEOUT_SECONDS",
+        "QUIZ_EMBEDDING_TIMEOUT_SECONDS",
+        "QUIZ_MAX_OUTPUT_TOKENS",
+    ],
+)
+@pytest.mark.parametrize("bad_value", ["0", "-1"], ids=["zero", "negative"])
+def test_quiz_limits_must_be_positive(
+    monkeypatch: pytest.MonkeyPatch, variable: str, bad_value: str
+) -> None:
+    monkeypatch.setenv(variable, bad_value)
+
+    with pytest.raises(ValidationError, match=variable.lower()):
+        Settings()
+
+
 @pytest.mark.parametrize("blank", ["", "   "])
 def test_blank_pass_through_variables_fall_back_to_the_defaults(
     monkeypatch: pytest.MonkeyPatch, blank: str

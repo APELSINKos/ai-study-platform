@@ -25,9 +25,11 @@ from app.llm.base import (
     ProviderError,
     ProviderRequestError,
     ProviderUnavailableError,
+    QuizRequest,
+    QuizResult,
 )
-from app.llm.prompts import build_analysis_messages, chat_messages
-from app.llm.schemas import ChatAnswer, DocumentAnalysis
+from app.llm.prompts import build_analysis_messages, chat_messages, quiz_messages
+from app.llm.schemas import ChatAnswer, DocumentAnalysis, QuizGenerationPayload
 from app.llm.structured import (
     ChatOptions,
     complete_structured,
@@ -108,6 +110,28 @@ class OpenAILLMProvider:
             )
         return ChatResult(
             answer=output.value,
+            model=self.model_name,
+            prompt_tokens=output.prompt_tokens,
+            completion_tokens=output.completion_tokens,
+        )
+
+    def generate_quiz(
+        self, request: QuizRequest, *, timeout_budget_seconds: float | None = None
+    ) -> QuizResult:
+        # Validate and split outside _provider_errors, which turns ValueError into invalid output.
+        validate_timeout_budget(timeout_budget_seconds)
+        messages, user_text = split_user_text(quiz_messages(request))
+        with _provider_errors():
+            output = complete_structured(
+                self.client,
+                self.options,
+                messages,
+                user_text,
+                QuizGenerationPayload,
+                timeout_budget_seconds=timeout_budget_seconds,
+            )
+        return QuizResult(
+            quiz=output.value,
             model=self.model_name,
             prompt_tokens=output.prompt_tokens,
             completion_tokens=output.completion_tokens,

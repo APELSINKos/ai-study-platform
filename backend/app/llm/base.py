@@ -4,14 +4,19 @@ EMBEDDING_DIMENSIONS and Difficulty are defined by the models and only re-export
 so a provider takes everything it has to agree on from this module.
 """
 
+from __future__ import annotations
+
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
-from app.llm.schemas import ChatAnswer, DocumentAnalysis
 from app.models.chat_message import ChatMessageRole
 from app.models.document import Difficulty, DocumentErrorCode
 from app.models.document_chunk import EMBEDDING_DIMENSIONS
+from app.models.quiz import QuizDifficultyFilter
+
+if TYPE_CHECKING:
+    from app.llm.schemas import ChatAnswer, DocumentAnalysis, QuizGenerationPayload
 
 __all__ = [
     "EMBEDDING_DIMENSIONS",
@@ -29,6 +34,10 @@ __all__ = [
     "ProviderRequestError",
     "ProviderRequestErrorCode",
     "ProviderUnavailableError",
+    "QuizContextPassage",
+    "QuizDifficultyFilter",
+    "QuizRequest",
+    "QuizResult",
 ]
 
 # A refusal and an answer cut off by the token limit are both ai_invalid_output.
@@ -95,8 +104,40 @@ class ChatResult:
     completion_tokens: int
 
 
+@dataclass(frozen=True, slots=True)
+class QuizContextPassage:
+    """One workspace passage shown to the quiz model under a server-assigned label (S1..Sn)."""
+
+    label: str
+    document_title: str
+    heading: str | None
+    page_start: int | None
+    page_end: int | None
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class QuizRequest:
+    """What the quiz model is shown: passages, question count, difficulty and optional topic."""
+
+    sources: tuple[QuizContextPassage, ...]
+    question_count: int
+    difficulty: QuizDifficultyFilter
+    topic: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class QuizResult:
+    """A structured quiz payload with the model that wrote it and the tokens it took."""
+
+    quiz: QuizGenerationPayload
+    model: str
+    prompt_tokens: int
+    completion_tokens: int
+
+
 class LLMProvider(Protocol):
-    """Analyses documents and answers chat questions; raises ProviderError when it cannot."""
+    """Analyses documents, answers chat questions and generates quizzes."""
 
     @property
     def model_name(self) -> str: ...
@@ -106,6 +147,10 @@ class LLMProvider(Protocol):
     def answer_question(
         self, request: ChatRequest, *, timeout_budget_seconds: float | None = None
     ) -> ChatResult: ...
+
+    def generate_quiz(
+        self, request: QuizRequest, *, timeout_budget_seconds: float | None = None
+    ) -> QuizResult: ...
 
 
 class EmbeddingProvider(Protocol):

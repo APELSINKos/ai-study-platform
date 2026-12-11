@@ -18,11 +18,14 @@ from app.llm.factory import (
     build_chat_llm_provider,
     build_chat_query_embedder,
     build_query_embedder,
+    build_quiz_llm_provider,
+    build_quiz_query_embedder,
 )
 from app.models.user import User
 from app.services.auth import AuthService
 from app.services.chat import ChatService
 from app.services.documents import DocumentService
+from app.services.quizzes import QuizService
 from app.services.search import SearchService
 from app.services.workspaces import WorkspaceService
 from app.workers.celery_app import celery_app
@@ -131,6 +134,32 @@ def get_chat_service(
 
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
+
+
+def get_quiz_query_embedder(settings: SettingsDep) -> EmbeddingProvider:
+    return build_quiz_query_embedder(settings)
+
+
+QuizQueryEmbedderDep = Annotated[EmbeddingProvider, Depends(get_quiz_query_embedder)]
+
+
+def get_quiz_llm_provider(settings: SettingsDep) -> LLMProvider:
+    return build_quiz_llm_provider(settings)
+
+
+QuizLLMDep = Annotated[LLMProvider, Depends(get_quiz_llm_provider)]
+
+
+def get_quiz_service(
+    db: DbSession,
+    settings: SettingsDep,
+    embedder: QuizQueryEmbedderDep,
+    llm: QuizLLMDep,
+) -> QuizService:
+    return QuizService(db, settings, embedder, llm)
+
+
+QuizServiceDep = Annotated[QuizService, Depends(get_quiz_service)]
 
 # tokenUrl points Swagger's "Authorize" dialog at /api/v1/auth/token; auto_error is
 # disabled because a missing bearer token is not necessarily a failure here, the

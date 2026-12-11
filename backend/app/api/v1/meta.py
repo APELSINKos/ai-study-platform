@@ -5,8 +5,15 @@ from app.core.config import Settings
 from app.documents.validation import ALLOWED_EXTENSIONS
 from app.llm.factory import selected_models
 from app.models.chat_session import MAX_SCOPE_DOCUMENTS
+from app.models.quiz import (
+    DEFAULT_QUIZ_QUESTIONS,
+    MAX_QUIZ_QUESTIONS,
+    MIN_QUIZ_QUESTIONS,
+    QUIZ_TITLE_MAX_LENGTH,
+    QUIZ_TOPIC_MAX_LENGTH,
+)
 from app.schemas.chat import CHAT_MESSAGE_MAX_CHARS, MAX_MESSAGES_PER_SESSION
-from app.schemas.meta import AiInfo, ChatInfo, MetaOut, SearchInfo
+from app.schemas.meta import AiInfo, ChatInfo, MetaOut, QuizInfo, SearchInfo
 from app.schemas.search import QUERY_MAX_CHARS
 
 router = APIRouter(prefix="/meta", tags=["meta"])
@@ -24,11 +31,11 @@ def _ai_info(settings: Settings) -> AiInfo:
 
 
 @router.get(
-    "", summary="Upload, search and chat limits, accepted file types and the AI models in use"
+    "", summary="Upload, search, chat and quiz limits, accepted file types and the AI models in use"
 )
 def get_meta(settings: SettingsDep) -> MetaOut:
-    """Public, so the web app can check a file, query or message before it is sent. Names the
-    models in use, never their keys or addresses."""
+    """Public, so the web app can check a file, query, message or quiz before it is sent.
+    Names the models in use, never their keys or addresses."""
     return MetaOut(
         max_upload_bytes=settings.max_upload_bytes,
         allowed_extensions=list(ALLOWED_EXTENSIONS),
@@ -41,5 +48,13 @@ def get_meta(settings: SettingsDep) -> MetaOut:
             max_message_chars=CHAT_MESSAGE_MAX_CHARS,
             max_scope_documents=MAX_SCOPE_DOCUMENTS,
             max_messages_per_session=MAX_MESSAGES_PER_SESSION,
+        ),
+        quiz=QuizInfo(
+            min_questions=MIN_QUIZ_QUESTIONS,
+            max_questions=MAX_QUIZ_QUESTIONS,
+            default_questions=DEFAULT_QUIZ_QUESTIONS,
+            max_scope_documents=MAX_SCOPE_DOCUMENTS,
+            max_topic_chars=QUIZ_TOPIC_MAX_LENGTH,
+            max_title_chars=QUIZ_TITLE_MAX_LENGTH,
         ),
     )

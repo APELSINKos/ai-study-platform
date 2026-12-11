@@ -29,6 +29,8 @@ from app.llm.base import (
     ProviderError,
     ProviderRequestError,
     ProviderUnavailableError,
+    QuizRequest,
+    QuizResult,
 )
 from app.llm.mock_provider import (
     MOCK_ANALYSIS_MODEL,
@@ -160,6 +162,11 @@ class _FakeChatLLM:
         if self.fixed_result is not None:
             return self.fixed_result
         return self._builtin.answer_question(request, timeout_budget_seconds=timeout_budget_seconds)
+
+    def generate_quiz(
+        self, request: QuizRequest, *, timeout_budget_seconds: float | None = None
+    ) -> QuizResult:
+        return self._builtin.generate_quiz(request, timeout_budget_seconds=timeout_budget_seconds)
 
 
 @pytest.fixture(autouse=True)

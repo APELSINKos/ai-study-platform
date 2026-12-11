@@ -25,6 +25,7 @@ CONNECT_TIMEOUT_SECONDS: Final = 5.0
 # 30 s proxy limit.
 QUERY_EMBEDDING_MAX_RETRIES: Final = 0
 CHAT_LLM_MAX_RETRIES: Final = 0
+QUIZ_LLM_MAX_RETRIES: Final = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +75,16 @@ def build_chat_llm_provider(settings: Settings) -> LLMProvider:
     )
 
 
+def build_quiz_llm_provider(settings: Settings) -> LLMProvider:
+    """The chat model held to quiz generation's time and output limits, never retried."""
+    return _llm_provider(
+        settings,
+        timeout_seconds=settings.quiz_llm_timeout_seconds,
+        max_retries=QUIZ_LLM_MAX_RETRIES,
+        max_output_tokens=settings.quiz_max_output_tokens,
+    )
+
+
 def build_embedding_provider(settings: Settings) -> EmbeddingProvider:
     """The embeddings model the settings select, or the offline hashing embeddings."""
     return _embedding_provider(
@@ -96,6 +107,13 @@ def build_chat_query_embedder(settings: Settings) -> EmbeddingProvider:
     """The embeddings model held to a chat turn's shorter query-embedding timeout."""
     return _embedding_provider(
         settings, settings.chat_embedding_timeout_seconds, QUERY_EMBEDDING_MAX_RETRIES
+    )
+
+
+def build_quiz_query_embedder(settings: Settings) -> EmbeddingProvider:
+    """The embeddings model held to quiz topic retrieval's shorter timeout."""
+    return _embedding_provider(
+        settings, settings.quiz_embedding_timeout_seconds, QUERY_EMBEDDING_MAX_RETRIES
     )
 
 

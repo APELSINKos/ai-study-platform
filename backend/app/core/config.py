@@ -122,6 +122,12 @@ class Settings(BaseSettings):
     chat_embedding_timeout_seconds: PositiveFloat = 5.0
     chat_max_output_tokens: PositiveInt = 1500
 
+    quizzes_per_hour: PositiveInt = 30
+    # Together with the topic embedding timeout, kept within the web app's 30 s proxy limit.
+    quiz_llm_timeout_seconds: PositiveFloat = 22.0
+    quiz_embedding_timeout_seconds: PositiveFloat = 5.0
+    quiz_max_output_tokens: PositiveInt = 2500
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def split_comma_separated(cls, value: object) -> object:

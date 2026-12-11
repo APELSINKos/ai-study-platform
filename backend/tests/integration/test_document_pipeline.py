@@ -42,6 +42,8 @@ from app.llm.base import (
     LLMProvider,
     ProviderRequestError,
     ProviderUnavailableError,
+    QuizRequest,
+    QuizResult,
 )
 from app.llm.mock_provider import (
     MOCK_ANALYSIS_MODEL,
@@ -174,6 +176,13 @@ class _FakeLLM:
         self, request: ChatRequest, *, timeout_budget_seconds: float | None = None
     ) -> ChatResult:
         return MockLLMProvider().answer_question(
+            request, timeout_budget_seconds=timeout_budget_seconds
+        )
+
+    def generate_quiz(
+        self, request: QuizRequest, *, timeout_budget_seconds: float | None = None
+    ) -> QuizResult:
+        return MockLLMProvider().generate_quiz(
             request, timeout_budget_seconds=timeout_budget_seconds
         )
 

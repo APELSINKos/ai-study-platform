@@ -18,6 +18,8 @@ from app.llm.base import (
     ProviderError,
     ProviderRequestError,
     ProviderUnavailableError,
+    QuizRequest,
+    QuizResult,
 )
 from app.llm.mock_provider import HashingEmbeddingProvider, MockLLMProvider
 from app.llm.openai_provider import OpenAIEmbeddingProvider, OpenAILLMProvider
@@ -91,6 +93,15 @@ class _ChatModel:
         if self._error is not None:
             raise self._error
         return MockLLMProvider().answer_question(
+            request, timeout_budget_seconds=timeout_budget_seconds
+        )
+
+    def generate_quiz(
+        self, request: QuizRequest, *, timeout_budget_seconds: float | None = None
+    ) -> QuizResult:
+        if self._error is not None:
+            raise self._error
+        return MockLLMProvider().generate_quiz(
             request, timeout_budget_seconds=timeout_budget_seconds
         )
 
