@@ -35,6 +35,20 @@ export const queryKeys = {
   chatSession: (id: string) => ["chat", "detail", id] as const,
   /** Mutation key for sending a message in one session, read via `useMutationState`. */
   chatSessionSend: (id: string) => ["chat", "detail", id, "send"] as const,
+  quizzes: ["quizzes"] as const,
+  /** Every quiz list, all workspaces or one workspace. */
+  quizLists: ["quizzes", "list"] as const,
+  /** Infinite, `QUIZ_LIST_PAGE_SIZE` per page. */
+  quizList: (workspaceId: string | null) => ["quizzes", "list", workspaceId ?? "all"] as const,
+  /** Every cached quiz detail query. */
+  quizDetails: ["quizzes", "detail"] as const,
+  /** A plain query: one quiz with its questions, active attempt, and recent attempts. */
+  quiz: (id: string) => ["quizzes", "detail", id] as const,
+  /** Infinite, `QUIZ_ATTEMPT_LIST_PAGE_SIZE` per page. */
+  quizAttempts: (quizId: string) => ["quizzes", "detail", quizId, "attempts"] as const,
+  /** A plain query: one quiz attempt with answers and optional breakdown. */
+  quizAttempt: (quizId: string, attemptId: string) =>
+    ["quizzes", "detail", quizId, "attempt", attemptId] as const,
   meta: ["meta"] as const,
 };
 
@@ -43,3 +57,5 @@ export const RECENT_WORKSPACES_COUNT = 3;
 export const WORKSPACE_DOCUMENTS_PAGE_SIZE = 50;
 export const DOCUMENT_CHUNKS_PAGE_SIZE = 50;
 export const CHAT_SESSION_LIST_PAGE_SIZE = 20;
+export const QUIZ_LIST_PAGE_SIZE = 20;
+export const QUIZ_ATTEMPT_LIST_PAGE_SIZE = 20;

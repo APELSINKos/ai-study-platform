@@ -1,6 +1,6 @@
 {
   "Metadata": {
-    "description": "Upload lecture notes and textbook chapters: search passages, see summaries and ask questions with cited sources. Quizzes and flashcards are coming next."
+    "description": "Upload lecture notes and textbook chapters: search passages, see summaries, ask questions with cited sources and generate quizzes. Flashcards are coming next."
   },
   "Locale": {
     "label": "Language",
@@ -24,7 +24,7 @@
     "comingNext": "Coming next",
     "hero": {
       "headline": "<line>Read it once.</line> <line>Recall it on exam day.</line>",
-      "lead": "Upload your lecture notes and textbook chapters: Recall cuts each file into searchable passages, sums it up with its topics, difficulty and study time, and answers your questions with links to the source passages. Quizzes and flashcards are coming next.",
+      "lead": "Upload your lecture notes and textbook chapters: Recall cuts each file into searchable passages, sums it up with its topics, difficulty and study time, answers your questions with links to the source passages and generates quizzes from your notes. Flashcards are coming next.",
       "page": {
         "course": "Introduction to psychology, lecture 6",
         "title": "How memory fades",
@@ -67,7 +67,7 @@
     },
     "practice": {
       "title": "Practise until it sticks",
-      "body": "Recall will write quizzes and flashcards from your material. Flip a card, say how well you remembered it, and it will come back just as you start to forget. Questions you miss in a quiz will become new cards.",
+      "body": "Recall already writes multiple-choice quizzes from your notes. Flashcards and spaced repetition are coming next: flip a card, say how well you remembered it, and it will come back just as you start to forget.",
       "note": "A sample deck. Try it.",
       "demoLabel": "Sample flashcards",
       "hint": "Recall the answer, then click the card or press Space to flip it.",
@@ -123,7 +123,7 @@
     "remember": {
       "title": "Remember it longer",
       "body": "Without review, most of a lecture is gone within a week. Recall will schedule each card for the day you are about to forget it, so every review lifts the curve back up and the next drop is gentler.",
-      "weakTopics": "Quiz results will show which topics are slipping, so you know what to open before the exam.",
+      "weakTopics": "Quiz results already show which topics are slipping, so you know what to open before the exam.",
       "note": "After Ebbinghaus, 1885",
       "withoutReview": "Without review",
       "withReviews": "With reviews in Recall",
@@ -138,7 +138,7 @@
     },
     "closing": {
       "title": "Start with one chapter.",
-      "body": "Create an account, upload the chapter you are studying now, see its summary, topics and study time, search its passages and ask questions with cited sources."
+      "body": "Create an account, upload the chapter you are studying now, see its summary, topics and study time, search its passages, ask questions with cited sources and generate a quiz."
     },
     "footer": {
       "status": "System status"
@@ -231,7 +231,8 @@
       "label": "Main navigation",
       "dashboard": "Dashboard",
       "workspaces": "Workspaces",
-      "chat": "Chat"
+      "chat": "Chat",
+      "quizzes": "Quizzes"
     },
     "menu": {
       "open": "Open menu",
@@ -306,6 +307,7 @@
       "loading": "Loading the workspace…",
       "retry": "Try again",
       "askInChat": "Ask in chat",
+      "quizzes": "Quizzes",
       "edit": "Edit",
       "delete": "Delete workspace",
       "documentCount": "{count, plural, =0 {No documents yet} one {# document} other {# documents}}",
@@ -672,6 +674,172 @@
       "updateFailed": "Your changes could not be saved. Try again.",
       "deleteFailed": "The chat could not be deleted. Try again.",
       "sendFailed": "Your message could not be sent. Try again."
+    }
+  },
+  "Quizzes": {
+    "metaTitle": "Quizzes",
+    "title": "Quizzes",
+    "marginNote": "Test recall before the exam does.",
+    "newQuiz": "New quiz",
+    "emptyWorkspaces": {
+      "title": "Start with a workspace",
+      "lead": "Create a workspace and upload your study materials before generating a quiz.",
+      "action": "Create workspace"
+    },
+    "filter": {
+      "label": "Filter by workspace",
+      "all": "All workspaces"
+    },
+    "form": {
+      "title": "New quiz",
+      "workspaceLabel": "Workspace",
+      "scopeLegend": "Materials",
+      "scopeAll": "All ready documents",
+      "scopeSelected": "Selected documents",
+      "scopeEmpty": "No ready documents in this workspace yet. Upload and process at least one file before generating a quiz.",
+      "scopeNoReadyForSelection": "No ready documents to choose from yet.",
+      "scopeSelectionRequired": "Select at least one document, or choose all ready documents.",
+      "scopeLimitHint": "You can select up to {max, plural, one {# document} other {# documents}}.",
+      "scopeSelectedCount": "{count, plural, =0 {No documents selected} one {# document selected} other {# documents selected}}",
+      "documentsLoading": "Loading documents…",
+      "documentsShowMore": "Show more documents",
+      "documentsRetry": "Try again",
+      "topicLabel": "Topic",
+      "topicHint": "Optional. Focus questions on a specific concept or chapter.",
+      "topicPlaceholder": "e.g. Forgetting curve",
+      "questionCountLabel": "Questions",
+      "questionCountHint": "Between {min} and {max} questions.",
+      "questionCountInvalid": "Enter a whole number between {min} and {max}.",
+      "difficultyLabel": "Difficulty",
+      "difficulties": {
+        "mixed": "Mixed",
+        "easy": "Easy",
+        "medium": "Medium",
+        "hard": "Hard"
+      },
+      "titleLabel": "Title",
+      "titleHint": "Optional. Leave blank to name the quiz automatically.",
+      "titlePlaceholder": "e.g. Midterm practice",
+      "submit": "Generate quiz",
+      "cancel": "Cancel"
+    },
+    "list": {
+      "label": "Quizzes",
+      "loading": "Loading quizzes…",
+      "empty": "No quizzes yet.",
+      "emptyFiltered": "No quizzes in this workspace yet.",
+      "showMore": "Show more",
+      "retry": "Try again",
+      "questionCount": "{count, plural, one {# question} other {# questions}}",
+      "attemptCount": "{count, plural, =0 {No attempts yet} one {# attempt} other {# attempts}}",
+      "latestScore": "Latest score: {percent}%",
+      "inProgress": "In progress",
+      "scopeCount": "{count, plural, one {# document} other {# documents}}",
+      "deleteLabel": "Delete {title}"
+    },
+    "deleteDialog": {
+      "title": "Delete this quiz?",
+      "description": "“{title}” and all of its attempts will be deleted. This cannot be undone.",
+      "confirm": "Delete quiz"
+    },
+    "detail": {
+      "metaTitle": "Quiz",
+      "loading": "Loading quiz…",
+      "loadingAttempt": "Loading attempt…",
+      "retry": "Try again",
+      "workspaceLabel": "Workspace",
+      "allQuizzes": "All quizzes",
+      "scopeAll": "All ready documents",
+      "scopeSelected": "{count, plural, one {# document} other {# documents}}",
+      "questionCount": "{count, plural, one {# question} other {# questions}}",
+      "offlineGeneration": "Offline generation",
+      "deleteButton": "Delete quiz",
+      "difficulties": {
+        "mixed": "Mixed",
+        "easy": "Easy",
+        "medium": "Medium",
+        "hard": "Hard"
+      },
+      "notFound": {
+        "title": "Quiz not found",
+        "lead": "It may have been deleted, or the link is incomplete.",
+        "back": "Back to quizzes"
+      },
+      "attemptNotFound": {
+        "title": "Attempt not found",
+        "lead": "This attempt does not exist or could not be opened.",
+        "back": "Back to quiz"
+      },
+      "taking": {
+        "answeredCount": "{answered, plural, one {# of {total} answered} other {# of {total} answered}}",
+        "questionLegend": "Question {position}: {question}",
+        "saving": "Saving…",
+        "submit": "Submit quiz",
+        "incompleteAlert": "Answer all remaining questions before submitting."
+      },
+      "results": {
+        "heading": "Results",
+        "scoreLabel": "Score",
+        "scorePercent": "{percent}%",
+        "correctCount": "{correct, plural, one {# of {total} correct} other {# of {total} correct}}",
+        "completedAt": "Completed {date}",
+        "retake": "Retake quiz",
+        "topicBreakdownHeading": "Topic breakdown",
+        "topicScore": "{correct} / {total} ({percent}%)",
+        "reviewHeading": "Question review",
+        "yourAnswer": "Your answer",
+        "correctAnswer": "Correct answer",
+        "statusCorrect": "Correct",
+        "statusIncorrect": "Incorrect",
+        "explanation": "Explanation"
+      },
+      "history": {
+        "heading": "Attempt history",
+        "empty": "No attempts yet.",
+        "statusCompleted": "Completed",
+        "statusInProgress": "In progress",
+        "scoreSummary": "{correct}/{total}",
+        "percentSummary": "{percent}%",
+        "viewResults": "View results",
+        "resume": "Resume",
+        "showMore": "Show more",
+        "retry": "Try again"
+      }
+    },
+    "errors": {
+      "networkError": "The API could not be reached. Check your connection and try again.",
+      "csrfFailed": "Your session could not be confirmed. Reload the page and try again.",
+      "sessionExpired": "Your session has ended. Sign in again to continue.",
+      "workspaceNotFound": "This workspace no longer exists.",
+      "documentNotFound": "One of the selected documents no longer exists. Refresh the list and try again.",
+      "quizNotFound": "This quiz no longer exists.",
+      "quizQuestionNotFound": "This question could not be found in the quiz.",
+      "quizAttemptNotFound": "This attempt no longer exists.",
+      "noReadyDocuments": "This workspace has no ready documents to generate a quiz from.",
+      "noMatchingPassages": "No passages matching this topic were found in the selected materials.",
+      "attemptAlreadyCompleted": "This attempt has already been submitted.",
+      "attemptIncomplete": "Answer all questions before submitting.",
+      "attemptLimitReached": "This quiz has reached the maximum number of attempts.",
+      "validationError": "Check your input and try again.",
+      "rateLimited": "Too many quiz generations. Try again in {seconds, plural, one {# second} other {# seconds}}.",
+      "rateLimitedMinutes": "Too many quiz generations. Try again in {minutes, plural, one {# minute} other {# minutes}}.",
+      "rateLimitedGeneric": "Too many quiz generations. Try again in a moment.",
+      "unavailable": "The AI quiz service is temporarily unavailable. Try again in {seconds, plural, one {# second} other {# seconds}}.",
+      "unavailableMinutes": "The AI quiz service is temporarily unavailable. Try again in {minutes, plural, one {# minute} other {# minutes}}.",
+      "unavailableGeneric": "The AI quiz service is temporarily unavailable. Try again later.",
+      "quotaExceeded": "The AI service has reached its usage limit.",
+      "invalidOutput": "The AI service could not produce a valid quiz. Try again or adjust the topic.",
+      "loadQuizzesFailed": "Your quizzes could not be loaded.",
+      "loadMoreQuizzesFailed": "More quizzes could not be loaded.",
+      "createFailed": "The quiz could not be generated. Try again.",
+      "openFailed": "This quiz could not be loaded.",
+      "deleteFailed": "The quiz could not be deleted. Try again.",
+      "startAttemptFailed": "A new attempt could not be started. Try again.",
+      "loadAttemptFailed": "This attempt could not be loaded.",
+      "loadAttemptsFailed": "Attempt history could not be loaded.",
+      "loadMoreAttemptsFailed": "More attempts could not be loaded.",
+      "saveAnswerFailed": "Your answer could not be saved. Try again.",
+      "submitAttemptFailed": "Your answers could not be submitted. Try again."
     }
   }
 }

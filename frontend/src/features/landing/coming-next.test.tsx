@@ -39,7 +39,7 @@ describe("the landing page's account of what Recall does", () => {
     expect(within(section).getByRole("heading", { level: 2 }).nextElementSibling).toBe(note);
   });
 
-  it("speaks of quizzes, flashcards and reviews as features still to come", () => {
+  it("speaks of quizzes as live and flashcards and spaced reviews as coming next", () => {
     renderWithIntl(
       <>
         <Practice />
@@ -47,9 +47,12 @@ describe("the landing page's account of what Recall does", () => {
       </>,
     );
 
-    expect(screen.getByText(/Recall will write quizzes and flashcards/)).toBeInTheDocument();
+    expect(screen.getByText(/Recall already writes multiple-choice quizzes/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Flashcards and spaced repetition are coming next/),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Recall will schedule each card/)).toBeInTheDocument();
-    expect(screen.getByText(/Quiz results will show/)).toBeInTheDocument();
+    expect(screen.getByText(/Quiz results already show/)).toBeInTheDocument();
   });
 
   it("tells what works today and what comes next from the first screen", () => {
@@ -57,17 +60,17 @@ describe("the landing page's account of what Recall does", () => {
 
     const lead = screen.getByText(/cuts each file into searchable passages/);
     expect(lead).toHaveTextContent(
-      "answers your questions with links to the source passages. Quizzes and flashcards are coming next.",
+      "answers your questions with links to the source passages and generates quizzes from your notes. Flashcards are coming next.",
     );
-    expect(lead).not.toHaveTextContent(/Answers with sources.*coming next/i);
+    expect(lead).not.toHaveTextContent(/Quizzes and flashcards are coming next/i);
   });
 
-  it("invites a first upload, search and cited questions", () => {
+  it("invites a first upload, search, cited questions and quiz generation", () => {
     renderWithIntl(<ClosingCta />);
 
     expect(
       screen.getByText(
-        "Create an account, upload the chapter you are studying now, see its summary, topics and study time, search its passages and ask questions with cited sources.",
+        "Create an account, upload the chapter you are studying now, see its summary, topics and study time, search its passages, ask questions with cited sources and generate a quiz.",
       ),
     ).toBeInTheDocument();
   });

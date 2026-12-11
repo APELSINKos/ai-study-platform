@@ -32,6 +32,14 @@ const META: MetaOut = {
   ai: { mode: "offline", chat_model: "mock-heuristic-v1", embedding_model: "mock-hashing-v1" },
   search: { max_query_chars: 200 },
   chat: { max_message_chars: 2000, max_scope_documents: 50, max_messages_per_session: 200 },
+  quiz: {
+    min_questions: 1,
+    max_questions: 20,
+    default_questions: 5,
+    max_scope_documents: 50,
+    max_topic_chars: 120,
+    max_title_chars: 200,
+  },
 };
 
 function searchPath(query: string): string {

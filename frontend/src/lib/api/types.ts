@@ -40,5 +40,23 @@ export type ChatMessageCreateRequest = Schemas["ChatMessageCreateRequest"];
 
 export type MetaOut = Schemas["MetaOut"];
 export type ChatInfo = Schemas["ChatInfo"];
+export type QuizInfo = Schemas["QuizInfo"];
 export type AiInfo = Schemas["AiInfo"];
 export type AiMode = Schemas["AiMode"];
+
+export type QuizDifficultyFilter = Schemas["QuizDifficultyFilter"];
+export type QuizAttemptStatus = Schemas["QuizAttemptStatus"];
+export type QuizQuestionOut = Schemas["QuizQuestionOut"];
+export type QuizAttemptSummaryOut = Schemas["QuizAttemptSummaryOut"];
+export type QuizSummaryOut = Schemas["QuizSummaryOut"];
+export type QuizPage = Schemas["QuizPage"];
+export type QuizAttemptPage = Schemas["QuizAttemptPage"];
+export type TopicBreakdownItem = Schemas["TopicBreakdownItem"];
+export type QuizAnswerOut = Schemas["QuizAnswerOut"];
+export type QuizAttemptDetailOut = Schemas["QuizAttemptDetailOut"];
+export type QuizDetailOut = Schemas["QuizDetailOut"];
+export type QuizCreateRequest = Schemas["QuizCreateRequest"];
+export type QuizAnswerPutRequest = Schemas["QuizAnswerPutRequest"];
+export type QuizAnswerProgressOut = Schemas["QuizAnswerProgressOut"];
+export type QuizAnswerSubmitItem = Schemas["QuizAnswerSubmitItem"];
+export type QuizAttemptSubmitRequest = Schemas["QuizAttemptSubmitRequest"];

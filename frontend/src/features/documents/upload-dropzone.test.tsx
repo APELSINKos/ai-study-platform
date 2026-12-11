@@ -26,6 +26,14 @@ const META: MetaOut = {
   ai: { mode: "offline", chat_model: "mock-heuristic-v1", embedding_model: "mock-hashing-v1" },
   search: { max_query_chars: 200 },
   chat: { max_message_chars: 2000, max_scope_documents: 50, max_messages_per_session: 200 },
+  quiz: {
+    min_questions: 1,
+    max_questions: 20,
+    default_questions: 5,
+    max_scope_documents: 50,
+    max_topic_chars: 120,
+    max_title_chars: 200,
+  },
 };
 const UPLOAD_PATH = `/workspaces/${WORKSPACE_ID}/documents`;
 const RULES_HINT = "You can upload .pdf, .md, and .txt files up to 20 MB each.";

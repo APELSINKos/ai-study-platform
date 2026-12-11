@@ -34,6 +34,14 @@ function metaIn(mode: AiMode): MetaOut {
         : { mode, chat_model: "gpt-5.4-mini", embedding_model: "text-embedding-3-small" },
     search: { max_query_chars: 200 },
     chat: { max_message_chars: 2000, max_scope_documents: 50, max_messages_per_session: 200 },
+    quiz: {
+      min_questions: 1,
+      max_questions: 20,
+      default_questions: 5,
+      max_scope_documents: 50,
+      max_topic_chars: 120,
+      max_title_chars: 200,
+    },
   };
 }
 

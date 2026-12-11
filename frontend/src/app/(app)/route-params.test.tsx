@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import ChatPage from "./chat/page";
 import DocumentDetailPage from "./documents/[id]/page";
+import QuizDetailPage from "./quizzes/[id]/page";
+import QuizzesPage from "./quizzes/page";
 import WorkspacePage from "./workspaces/[id]/page";
 
 vi.mock("next-intl/server", () => ({ getTranslations: vi.fn() }));
@@ -75,6 +77,53 @@ describe("the chat page", () => {
     expect(malformed.props).toEqual({
       sessionParam: { kind: "invalid" },
       initialWorkspaceId: null,
+    });
+  });
+});
+
+describe("the quizzes pages", () => {
+  const quizId = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const attemptId = "2a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const workspaceId = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+
+  it("parses absent, uppercase and malformed ?workspace= on /quizzes", async () => {
+    const empty = await QuizzesPage({ searchParams: Promise.resolve({}) });
+    expect(empty.props).toEqual({ initialWorkspaceId: null });
+
+    const valid = await QuizzesPage({
+      searchParams: Promise.resolve({ workspace: workspaceId.toUpperCase() }),
+    });
+    expect(valid.props).toEqual({ initialWorkspaceId: workspaceId });
+
+    const malformed = await QuizzesPage({
+      searchParams: Promise.resolve({ workspace: "not-a-uuid" }),
+    });
+    expect(malformed.props).toEqual({ initialWorkspaceId: null });
+  });
+
+  it("parses absent, uppercase and malformed ?attempt= on /quizzes/[id]", async () => {
+    const empty = await QuizDetailPage({
+      params: Promise.resolve({ id: quizId }),
+      searchParams: Promise.resolve({}),
+    });
+    expect(empty.props).toEqual({ id: quizId, attemptParam: { kind: "none" } });
+
+    const valid = await QuizDetailPage({
+      params: Promise.resolve({ id: quizId }),
+      searchParams: Promise.resolve({ attempt: attemptId.toUpperCase() }),
+    });
+    expect(valid.props).toEqual({
+      id: quizId,
+      attemptParam: { kind: "valid", id: attemptId },
+    });
+
+    const malformed = await QuizDetailPage({
+      params: Promise.resolve({ id: quizId }),
+      searchParams: Promise.resolve({ attempt: "bad-attempt" }),
+    });
+    expect(malformed.props).toEqual({
+      id: quizId,
+      attemptParam: { kind: "invalid" },
     });
   });
 });

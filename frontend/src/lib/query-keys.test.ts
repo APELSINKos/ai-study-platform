@@ -9,6 +9,9 @@ const INFINITE_KEYS: QueryKey[] = [
   queryKeys.documentChunks("d1"),
   queryKeys.chatSessions(null),
   queryKeys.chatSessions("w1"),
+  queryKeys.quizList(null),
+  queryKeys.quizList("w1"),
+  queryKeys.quizAttempts("q1"),
 ];
 
 const PLAIN_KEYS: QueryKey[] = [
@@ -17,6 +20,8 @@ const PLAIN_KEYS: QueryKey[] = [
   queryKeys.document("d1"),
   queryKeys.search("w1", "light"),
   queryKeys.chatSession("s1"),
+  queryKeys.quiz("q1"),
+  queryKeys.quizAttempt("q1", "a1"),
   queryKeys.meta,
 ];
 
@@ -33,6 +38,11 @@ function cacheWithEveryKey(): QueryClient {
     queryKeys.search("w2", "light"),
     queryKeys.chatSessions("w2"),
     queryKeys.chatSession("s2"),
+    queryKeys.quizList("w2"),
+    queryKeys.quiz("q2"),
+    queryKeys.quizAttempts("q2"),
+    queryKeys.quizAttempt("q1", "a2"),
+    queryKeys.quizAttempt("q2", "a3"),
   ]) {
     queryClient.setQueryData(key, { cached: true });
   }
@@ -66,6 +76,14 @@ describe("queryKeys", () => {
     expect(queryKeys.chatSessionDetails).toEqual(["chat", "detail"]);
     expect(queryKeys.chatSession("s1")).toEqual(["chat", "detail", "s1"]);
     expect(queryKeys.chatSessionSend("s1")).toEqual(["chat", "detail", "s1", "send"]);
+    expect(queryKeys.quizzes).toEqual(["quizzes"]);
+    expect(queryKeys.quizLists).toEqual(["quizzes", "list"]);
+    expect(queryKeys.quizList(null)).toEqual(["quizzes", "list", "all"]);
+    expect(queryKeys.quizList("w1")).toEqual(["quizzes", "list", "w1"]);
+    expect(queryKeys.quizDetails).toEqual(["quizzes", "detail"]);
+    expect(queryKeys.quiz("q1")).toEqual(["quizzes", "detail", "q1"]);
+    expect(queryKeys.quizAttempts("q1")).toEqual(["quizzes", "detail", "q1", "attempts"]);
+    expect(queryKeys.quizAttempt("q1", "a1")).toEqual(["quizzes", "detail", "q1", "attempt", "a1"]);
     expect(queryKeys.meta).toEqual(["meta"]);
   });
 
@@ -173,5 +191,33 @@ describe("queryKeys", () => {
     expect(isInvalidated(queryClient, queryKeys.chatSession("s1"))).toBe(true);
     expect(isInvalidated(queryClient, queryKeys.workspace("w1"))).toBe(false);
     expect(isInvalidated(queryClient, queryKeys.document("d1"))).toBe(false);
+  });
+
+  it("lets quizLists invalidate every quiz list without touching open quizzes or attempts", async () => {
+    const queryClient = cacheWithEveryKey();
+
+    await queryClient.invalidateQueries({ queryKey: queryKeys.quizLists });
+
+    expect(isInvalidated(queryClient, queryKeys.quizList(null))).toBe(true);
+    expect(isInvalidated(queryClient, queryKeys.quizList("w1"))).toBe(true);
+    expect(isInvalidated(queryClient, queryKeys.quizList("w2"))).toBe(true);
+    expect(isInvalidated(queryClient, queryKeys.quiz("q1"))).toBe(false);
+    expect(isInvalidated(queryClient, queryKeys.quizAttempts("q1"))).toBe(false);
+    expect(isInvalidated(queryClient, queryKeys.quizAttempt("q1", "a1"))).toBe(false);
+  });
+
+  it("drops a deleted quiz together with its attempts and attempt details, and nothing else", () => {
+    const queryClient = cacheWithEveryKey();
+
+    queryClient.removeQueries({ queryKey: queryKeys.quiz("q1") });
+
+    expect(isCached(queryClient, queryKeys.quiz("q1"))).toBe(false);
+    expect(isCached(queryClient, queryKeys.quizAttempts("q1"))).toBe(false);
+    expect(isCached(queryClient, queryKeys.quizAttempt("q1", "a1"))).toBe(false);
+    expect(isCached(queryClient, queryKeys.quizAttempt("q1", "a2"))).toBe(false);
+    expect(isCached(queryClient, queryKeys.quiz("q2"))).toBe(true);
+    expect(isCached(queryClient, queryKeys.quizAttempts("q2"))).toBe(true);
+    expect(isCached(queryClient, queryKeys.quizAttempt("q2", "a3"))).toBe(true);
+    expect(isCached(queryClient, queryKeys.quizList(null))).toBe(true);
   });
 });

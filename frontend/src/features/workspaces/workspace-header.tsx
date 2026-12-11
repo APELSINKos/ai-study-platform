@@ -1,6 +1,11 @@
 "use client";
 
-import { ChatCircleTextIcon, PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
+import {
+  ChatCircleTextIcon,
+  CheckSquareOffsetIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -81,12 +86,20 @@ export function WorkspaceHeader({
           {/* Beside the name on wider screens; on a phone, under the description. */}
           <div className="flex flex-wrap items-center gap-2 sm:col-start-2 sm:row-start-1 sm:justify-end">
             {workspace.stats.ready_count > 0 ? (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={`/chat?workspace=${workspace.id}`}>
-                  <ChatCircleTextIcon aria-hidden />
-                  {t("askInChat")}
-                </Link>
-              </Button>
+              <>
+                <Button asChild variant="secondary" size="sm">
+                  <Link href={`/chat?workspace=${workspace.id}`}>
+                    <ChatCircleTextIcon aria-hidden />
+                    {t("askInChat")}
+                  </Link>
+                </Button>
+                <Button asChild variant="secondary" size="sm">
+                  <Link href={`/quizzes?workspace=${workspace.id}`}>
+                    <CheckSquareOffsetIcon aria-hidden />
+                    {t("quizzes")}
+                  </Link>
+                </Button>
+              </>
             ) : null}
             <Button
               ref={takeReturningFocus}

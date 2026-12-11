@@ -46,9 +46,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Upload, search and chat limits, accepted file types and the AI models in use
-         * @description Public, so the web app can check a file, query or message before it is sent. Names the
-         *     models in use, never their keys or addresses.
+         * Upload, search, chat and quiz limits, accepted file types and the AI models in use
+         * @description Public, so the web app can check a file, query, message or quiz before it is sent.
+         *     Names the models in use, never their keys or addresses.
          */
         get: operations["get_meta_api_v1_meta_get"];
         put?: never;
@@ -379,6 +379,115 @@ export interface paths {
          *     passages are found, the chat model is skipped and the reply reports insufficient context.
          */
         post: operations["send_chat_message_api_v1_chat_sessions__session_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quizzes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List your quizzes, the most recently updated first */
+        get: operations["list_quizzes_api_v1_quizzes_get"];
+        put?: never;
+        /**
+         * Generate a multiple-choice quiz from workspace materials
+         * @description Rate-limited per signed-in user before generation. Questions omit answers and
+         *     explanations until an attempt is completed.
+         */
+        post: operations["generate_quiz_api_v1_quizzes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quizzes/{quiz_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get quiz details, questions, active attempt and recent attempts */
+        get: operations["get_quiz_api_v1_quizzes__quiz_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete a quiz and all of its questions, attempts and answers */
+        delete: operations["delete_quiz_api_v1_quizzes__quiz_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quizzes/{quiz_id}/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List attempts for a quiz, the most recently started first */
+        get: operations["list_attempts_api_v1_quizzes__quiz_id__attempts_get"];
+        put?: never;
+        /** Start a new in-progress attempt on a quiz */
+        post: operations["start_attempt_api_v1_quizzes__quiz_id__attempts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quizzes/{quiz_id}/attempts/{attempt_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one quiz attempt; answers and explanations are revealed only after completion */
+        get: operations["get_attempt_api_v1_quizzes__quiz_id__attempts__attempt_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quizzes/{quiz_id}/attempts/{attempt_id}/answers/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save or update the selected answer for one question in an in-progress attempt */
+        put: operations["put_answer_api_v1_quizzes__quiz_id__attempts__attempt_id__answers__question_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quizzes/{quiz_id}/attempts/{attempt_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit and grade an in-progress quiz attempt */
+        post: operations["submit_attempt_api_v1_quizzes__quiz_id__attempts__attempt_id__submit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -902,6 +1011,326 @@ export interface components {
             ai: components["schemas"]["AiInfo"];
             search: components["schemas"]["SearchInfo"];
             chat: components["schemas"]["ChatInfo"];
+            quiz: components["schemas"]["QuizInfo"];
+        };
+        /** QuizAnswerOut */
+        QuizAnswerOut: {
+            /**
+             * Question Id
+             * Format: uuid
+             */
+            question_id: string;
+            /** Selected Answer */
+            selected_answer: number;
+            /**
+             * Answered At
+             * Format: date-time
+             */
+            answered_at: string;
+            /** Is Correct */
+            is_correct: boolean | null;
+            /** Correct Answer */
+            correct_answer: number | null;
+            /** Explanation */
+            explanation: string | null;
+        };
+        /** QuizAnswerProgressOut */
+        QuizAnswerProgressOut: {
+            /**
+             * Attempt Id
+             * Format: uuid
+             */
+            attempt_id: string;
+            /**
+             * Question Id
+             * Format: uuid
+             */
+            question_id: string;
+            /** Selected Answer */
+            selected_answer: number;
+            /** Answered Count */
+            answered_count: number;
+            /** Total Questions */
+            total_questions: number;
+            /**
+             * Answered At
+             * Format: date-time
+             */
+            answered_at: string;
+        };
+        /** QuizAnswerPutRequest */
+        QuizAnswerPutRequest: {
+            /** Selected Answer */
+            selected_answer: number;
+        };
+        /** QuizAnswerSubmitItem */
+        QuizAnswerSubmitItem: {
+            /**
+             * Question Id
+             * Format: uuid
+             */
+            question_id: string;
+            /** Selected Answer */
+            selected_answer: number;
+        };
+        /** QuizAttemptDetailOut */
+        QuizAttemptDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Quiz Id
+             * Format: uuid
+             */
+            quiz_id: string;
+            status: components["schemas"]["QuizAttemptStatus"];
+            /** Total Questions */
+            total_questions: number;
+            /** Answered Count */
+            answered_count: number;
+            /** Correct Count */
+            correct_count: number | null;
+            /** Score Percent */
+            score_percent: number | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Completed At */
+            completed_at: string | null;
+            /** Answers */
+            answers: components["schemas"]["QuizAnswerOut"][];
+            /** Topic Breakdown */
+            topic_breakdown: components["schemas"]["TopicBreakdownItem"][];
+        };
+        /** QuizAttemptPage */
+        QuizAttemptPage: {
+            /** Items */
+            items: components["schemas"]["QuizAttemptSummaryOut"][];
+            /**
+             * Total
+             * @description Number of items on all pages.
+             */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** @enum {string} */
+        QuizAttemptStatus: "in_progress" | "completed";
+        /** QuizAttemptSubmitRequest */
+        QuizAttemptSubmitRequest: {
+            /** Answers */
+            answers?: components["schemas"]["QuizAnswerSubmitItem"][] | null;
+        };
+        /** QuizAttemptSummaryOut */
+        QuizAttemptSummaryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Quiz Id
+             * Format: uuid
+             */
+            quiz_id: string;
+            status: components["schemas"]["QuizAttemptStatus"];
+            /** Total Questions */
+            total_questions: number;
+            /** Answered Count */
+            answered_count: number;
+            /** Correct Count */
+            correct_count: number | null;
+            /** Score Percent */
+            score_percent: number | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Completed At */
+            completed_at: string | null;
+        };
+        /** QuizCreateRequest */
+        QuizCreateRequest: {
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+            /** Title */
+            title?: string | null;
+            /** Topic */
+            topic?: string | null;
+            /**
+             * Question Count
+             * @default 5
+             */
+            question_count: number;
+            /** @default mixed */
+            difficulty: components["schemas"]["QuizDifficultyFilter"];
+            /** Document Ids */
+            document_ids?: string[] | null;
+        };
+        /** QuizDetailOut */
+        QuizDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+            /** Workspace Name */
+            workspace_name: string;
+            /** Title */
+            title: string;
+            /** Topic */
+            topic: string | null;
+            difficulty: components["schemas"]["QuizDifficultyFilter"];
+            /** Question Count */
+            question_count: number;
+            /** Document Ids */
+            document_ids: string[] | null;
+            /** Model */
+            model: string;
+            /** Generation Ms */
+            generation_ms: number;
+            /** Attempt Count */
+            attempt_count: number;
+            latest_attempt: components["schemas"]["QuizAttemptSummaryOut"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Questions */
+            questions: components["schemas"]["QuizQuestionOut"][];
+            active_attempt: components["schemas"]["QuizAttemptDetailOut"] | null;
+            /** Recent Attempts */
+            recent_attempts: components["schemas"]["QuizAttemptSummaryOut"][];
+        };
+        /** @enum {string} */
+        QuizDifficultyFilter: "easy" | "medium" | "hard" | "mixed";
+        /** QuizInfo */
+        QuizInfo: {
+            /**
+             * Min Questions
+             * @description The fewest questions a quiz can request.
+             */
+            min_questions: number;
+            /**
+             * Max Questions
+             * @description The most questions a quiz can request.
+             */
+            max_questions: number;
+            /**
+             * Default Questions
+             * @description The default number of questions in a new quiz.
+             */
+            default_questions: number;
+            /**
+             * Max Scope Documents
+             * @description The most documents a quiz can be narrowed to.
+             */
+            max_scope_documents: number;
+            /**
+             * Max Topic Chars
+             * @description The longest quiz topic accepted, not counting surrounding spaces.
+             */
+            max_topic_chars: number;
+            /**
+             * Max Title Chars
+             * @description The longest quiz title accepted, not counting surrounding spaces.
+             */
+            max_title_chars: number;
+        };
+        /** QuizPage */
+        QuizPage: {
+            /** Items */
+            items: components["schemas"]["QuizSummaryOut"][];
+            /**
+             * Total
+             * @description Number of items on all pages.
+             */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** QuizQuestionOut */
+        QuizQuestionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Position */
+            position: number;
+            /** Question */
+            question: string;
+            /** Options */
+            options: string[];
+            /** Topic */
+            topic: string;
+            difficulty: components["schemas"]["Difficulty"];
+            /** Source Chunk Id */
+            source_chunk_id: string | null;
+        };
+        /** QuizSummaryOut */
+        QuizSummaryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+            /** Workspace Name */
+            workspace_name: string;
+            /** Title */
+            title: string;
+            /** Topic */
+            topic: string | null;
+            difficulty: components["schemas"]["QuizDifficultyFilter"];
+            /** Question Count */
+            question_count: number;
+            /** Document Ids */
+            document_ids: string[] | null;
+            /** Model */
+            model: string;
+            /** Generation Ms */
+            generation_ms: number;
+            /** Attempt Count */
+            attempt_count: number;
+            latest_attempt: components["schemas"]["QuizAttemptSummaryOut"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** ReadinessResponse */
         ReadinessResponse: {
@@ -1057,6 +1486,17 @@ export interface components {
              * @constant
              */
             token_type: "bearer";
+        };
+        /** TopicBreakdownItem */
+        TopicBreakdownItem: {
+            /** Topic */
+            topic: string;
+            /** Total */
+            total: number;
+            /** Correct */
+            correct: number;
+            /** Accuracy Percent */
+            accuracy_percent: number;
         };
         /** UserOut */
         UserOut: {
@@ -2652,6 +3092,564 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_quizzes_api_v1_quizzes_get: {
+        parameters: {
+            query?: {
+                /** @description Only quizzes in this workspace. */
+                workspace_id?: string | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizPage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    generate_quiz_api_v1_quizzes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuizCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizDetailOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_quiz_api_v1_quizzes__quiz_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quiz_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizDetailOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_quiz_api_v1_quizzes__quiz_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quiz_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_attempts_api_v1_quizzes__quiz_id__attempts_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                quiz_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizAttemptPage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_attempt_api_v1_quizzes__quiz_id__attempts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quiz_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizAttemptDetailOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_attempt_api_v1_quizzes__quiz_id__attempts__attempt_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quiz_id: string;
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizAttemptDetailOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    put_answer_api_v1_quizzes__quiz_id__attempts__attempt_id__answers__question_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quiz_id: string;
+                attempt_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuizAnswerPutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizAnswerProgressOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    submit_attempt_api_v1_quizzes__quiz_id__attempts__attempt_id__submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quiz_id: string;
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["QuizAttemptSubmitRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizAttemptDetailOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request contains invalid data. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -104,21 +104,25 @@ describe("WorkspaceHeader", () => {
     expect(document.querySelector("img, b")).toBeNull();
   });
 
-  it("offers Ask in chat quietly, Edit as ghost and Delete workspace as danger, never primary", () => {
+  it("offers Ask in chat and Quizzes quietly, Edit as ghost and Delete workspace as danger, never primary", () => {
     renderHeader();
 
     const chatLink = screen.getByRole("link", { name: "Ask in chat" });
     expect(chatLink).toHaveAttribute("href", `/chat?workspace=${WORKSPACE.id}`);
     expect(chatLink.dataset.variant).toBe("secondary");
+    const quizzesLink = screen.getByRole("link", { name: "Quizzes" });
+    expect(quizzesLink).toHaveAttribute("href", `/quizzes?workspace=${WORKSPACE.id}`);
+    expect(quizzesLink.dataset.variant).toBe("secondary");
     expect(variantOf("Edit")).toBe("ghost");
     expect(variantOf("Delete workspace")).toBe("danger");
     expect(document.querySelector('[data-variant="primary"]')).toBeNull();
   });
 
-  it("hides Ask in chat when the workspace has no ready documents", () => {
+  it("hides Ask in chat and Quizzes when the workspace has no ready documents", () => {
     renderHeader({ ...WORKSPACE, stats: { ...WORKSPACE.stats, ready_count: 0 } });
 
     expect(screen.queryByRole("link", { name: "Ask in chat" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Quizzes" })).not.toBeInTheDocument();
   });
 
   it("opens the edit form in place of the description and the actions", async () => {
@@ -131,6 +135,7 @@ describe("WorkspaceHeader", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.queryByText(/Midterm: chapters 1 to 6/)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Ask in chat" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Quizzes" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete workspace" })).not.toBeInTheDocument();
   });
@@ -338,6 +343,10 @@ describe("WorkspaceHeader", () => {
     expect(screen.getByRole("link", { name: "Спросить в чате" })).toHaveAttribute(
       "href",
       `/chat?workspace=${WORKSPACE.id}`,
+    );
+    expect(screen.getByRole("link", { name: "Тесты" })).toHaveAttribute(
+      "href",
+      `/quizzes?workspace=${WORKSPACE.id}`,
     );
     expect(screen.getByRole("button", { name: "Изменить" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Удалить пространство" }));

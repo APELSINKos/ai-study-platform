@@ -99,8 +99,9 @@ export function useUpdateWorkspace(id: string) {
     onSettled: () => {
       // Also after a failure: a workspace deleted meanwhile then shows as not found.
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
-      // Chat sessions embed `workspace_name`, so a rename refreshes them too.
+      // Chat sessions and quizzes embed `workspace_name`, so a rename refreshes them too.
       void queryClient.invalidateQueries({ queryKey: queryKeys.chat });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quizzes });
     },
   });
 }
@@ -138,6 +139,16 @@ function removeCachedChatSessionsOf(queryClient: QueryClient, workspaceId: strin
   }
 }
 
+/** Forgets cached quiz details (along with their nested attempt queries) whose workspace was deleted. */
+function removeCachedQuizzesOf(queryClient: QueryClient, workspaceId: string): void {
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: queryKeys.quizDetails })) {
+    if (belongsToWorkspace(query.state.data, workspaceId)) {
+      // The quiz's key also holds its attempts and attempt details.
+      queryClient.removeQueries({ queryKey: query.queryKey });
+    }
+  }
+}
+
 export function useDeleteWorkspace(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -158,11 +169,15 @@ export function useDeleteWorkspace(id: string) {
       removeCachedDocumentsOf(queryClient, id);
       // The searches sit apart from the workspace, and their passages are gone with it.
       queryClient.removeQueries({ queryKey: queryKeys.workspaceSearches(id) });
-      // Chat sessions are deleted with their workspace on cascade.
+      // Chat sessions and quizzes are deleted with their workspace on cascade.
       queryClient.removeQueries({ queryKey: queryKeys.chatSessions(id) });
       removeCachedChatSessionsOf(queryClient, id);
       queryClient.removeQueries({ queryKey: queryKeys.chatSessions(null), type: "inactive" });
       void queryClient.invalidateQueries({ queryKey: queryKeys.chatSessionLists });
+      queryClient.removeQueries({ queryKey: queryKeys.quizList(id) });
+      removeCachedQuizzesOf(queryClient, id);
+      queryClient.removeQueries({ queryKey: queryKeys.quizList(null), type: "inactive" });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quizLists });
       // An invalidated list still shows its cached rows until the refetch lands, so a list off
       // screen would show the deleted workspace for a moment when the user returns to it; it
       // loads afresh instead. A list on screen (the user went back while waiting) is only
